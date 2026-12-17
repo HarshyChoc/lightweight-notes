@@ -147,12 +147,13 @@ final class NotesLibrary {
         changed()
     }
 
-    func selectScope(_ scope: NoteScope) {
+    func selectScope(_ scope: NoteScope, preservingSelection: Bool = false) {
         self.scope = scope
         editingID = nil
         query = ""
         normalizeScope()
-        selectedNoteID = visibleNotes.first?.id
+        if preservingSelection { reconcileSelection() }
+        else { selectedNoteID = visibleNotes.first?.id }
         changed()
     }
 

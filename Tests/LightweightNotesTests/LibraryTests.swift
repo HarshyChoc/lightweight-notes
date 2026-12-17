@@ -55,6 +55,24 @@ final class LibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testPastedControlCharactersCannotTruncateRichText() async throws {
+        let url = try temporaryDirectory()
+        let library = NotesLibrary(directory: url)
+        let note = library.createNote()
+        let string = "🌕\0After NUL\r\nSecond line\u{2029}\u{fffc}\u{fffd}Last line"
+        let font = NSFont.monospacedSystemFont(ofSize: 15, weight: .medium)
+        library.updateContent(NSAttributedString(string: string, attributes: [.font: font]), for: note.id)
+        library.flush()
+        XCTAssertNil(library.lastError)
+        let result = NotesLibrary(directory: url).content(for: note.id)
+        XCTAssertEqual(result.string, string)
+        guard result.length > 0 else { return }
+        let recovered = result.attribute(.font, at: result.length - 1, effectiveRange: nil) as? NSFont
+        XCTAssertEqual(recovered?.fontName, font.fontName)
+        XCTAssertEqual(recovered?.pointSize, font.pointSize)
+    }
+
+    @MainActor
     func testTaggedSmartFoldersSearchAndEditingStability() async throws {
         let library = NotesLibrary(directory: try temporaryDirectory())
         let a = library.createNote()
