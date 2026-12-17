@@ -56,9 +56,7 @@ final class NotesViewController: NSSplitViewController {
         left.holdingPriority = .init(255)
         left.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
 
-        let background = NSVisualEffectView()
-        background.material = .sidebar
-        background.blendingMode = .behindWindow
+        let background = ListBackground()
         listPane.view = background
         background.fill(with: list.scroller())
         background.fill(with: grid.scroller(owner: self))
@@ -156,6 +154,7 @@ final class NotesViewController: NSSplitViewController {
     func invalidateRenderedNote() { renderedID = nil }
 
     func prepareToHide() {
+        editor.formattingPopover.close()
         let prefs = UserDefaults.standard
         if !splitViewItems[0].isCollapsed { prefs.set(sidebar.view.bounds.width, forKey: "NotesSidebarWidth") }
         if !gallery && !splitViewItems[1].isCollapsed {
@@ -257,6 +256,17 @@ final class NotesViewController: NSSplitViewController {
         guard let note = library.selectedNote else { return }
         if gallery { showList(nil) }
         if note.isLocked { toggleLock(nil) } else { focusEditor() }
+    }
+}
+
+/// The sidebar takes its tint from the desktop. Use a stable surface for
+/// snippets and dates so they stay legible above bright full-screen content.
+private final class ListBackground: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        NSColor(srgbRed: dark ? 0.155 : 0.98, green: dark ? 0.155 : 0.98,
+                blue: dark ? 0.16 : 0.985, alpha: 1).setFill()
+        dirtyRect.fill()
     }
 }
 

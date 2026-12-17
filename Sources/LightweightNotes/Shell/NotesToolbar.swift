@@ -86,9 +86,9 @@ extension NotesViewController: NSToolbarDelegate, NSSearchFieldDelegate, NSMenuD
         let item: NSToolbarItem
         if id == .listOptions || id == .moreNote {
             let options = NSMenuToolbarItem(itemIdentifier: id)
-            options.showsIndicator = false
             options.menu = NSMenu(title: id.rawValue)
             options.menu.delegate = self
+            options.showsIndicator = false
             item = options
         } else {
             item = NSToolbarItem(itemIdentifier: id)
@@ -98,8 +98,10 @@ extension NotesViewController: NSToolbarDelegate, NSSearchFieldDelegate, NSMenuD
             item.paletteLabel = label
             item.toolTip = label
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-            item.target = owner ?? self
-            item.action = action
+            if let action {
+                item.target = owner ?? self
+                item.action = action
+            }
             item.autovalidates = false
         }
         switch id {

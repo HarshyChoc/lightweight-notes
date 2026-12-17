@@ -31,7 +31,7 @@ I created a folder with ⇧⌘N, made a new note inside it with ⌘N, pasted an 
 
 The release build reopened that same test library at the edited note. The final line, bold text, Unicode, folder and pin survived. The corrected 1,000 × 661 window measured 228 pt and 279 pt for its first two panes. It displayed the entire clock and compact search button. The formatting popover opened with 15 controls and dismissed on Escape. ⌘2 showed both gallery cards. Double-clicking a card opened the right note and focused its editor. Its checked and unchecked items survived relaunch and supported clicking and ⌘Z.
 
-One formatting edge case surfaced during the test. After a bold line ending in 🌷, Return and typing a new sentence left unusually wide spaces. The saved font runs confirmed that Apple Color Emoji applied to the spaces and a digit on that new line. The text itself was intact. The issue was sent to the editor engineer for correction.
+One formatting edge case surfaced during the test. After a bold line ending in 🌷, Return and typing a new sentence left unusually wide spaces. The saved font runs confirmed that Apple Color Emoji applied to the spaces and a digit on that new line. The text itself was intact. The editor engineer added a fix and the regression test `testBodyAfterEmojiUsesNormalBodyFontAndSpacing` after this UI run.
 
 The full-screen test used the app's local URL handler to exercise show and hide independently of physical key input. The following values came from the probe in one continuous cycle of `open -g lightweightnotes://hide` followed by two `open -g lightweightnotes://toggle` calls. The probe remained in full screen and on screen with its text area as its first responder throughout these four observations.
 

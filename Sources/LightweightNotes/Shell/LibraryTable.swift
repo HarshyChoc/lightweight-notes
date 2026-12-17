@@ -279,7 +279,9 @@ final class LibraryCell: NSTableCellView {
                 }
                 cell.icon.frame = NSRect(x: 17, y: top + 2, width: 14, height: 14)
                 cell.title.frame = NSRect(x: start, y: top, width: contentWidth - start, height: 17)
-                let dateWidth = max(65, ceil(cell.date.intrinsicContentSize.width) + 4)
+                let dateWidth = ceil((cell.date.stringValue as NSString).size(
+                    withAttributes: [.font: cell.date.font ?? NSFont.systemFont(ofSize: 12)]
+                ).width) + 5
                 cell.date.frame = NSRect(x: start, y: top + 18, width: dateWidth, height: 16)
                 let previewX = start + dateWidth + 5
                 cell.subtitle.frame = NSRect(x: previewX, y: top + 18, width: max(0, contentWidth - previewX), height: 16)

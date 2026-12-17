@@ -147,16 +147,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc func hidePanel(_ sender: Any?) {
-        guard panel.attachedSheet == nil, NSApp.modalWindow == nil else {
-            panel.attachedSheet?.makeKeyAndOrderFront(nil)
+        guard NSApp.modalWindow == nil || NSApp.modalWindow === panel.attachedSheet else {
             NSSound.beep()
             return
         }
+        let sheet = panel.attachedSheet
         notes.prepareToHide()
-        guard panel.attachedSheet == nil else { return }
-        panel.orderOut(nil)
+        // A newly presented save error needs to stay visible. An existing
+        // sheet can travel with its panel without discarding the user's input.
+        guard panel.attachedSheet === sheet else { return }
+        if sheet != nil {
+            NSApp.hide(nil)
+        } else {
+            panel.orderOut(nil)
+        }
         if NSApp.isActive, let previous = lastApplication, !previous.isTerminated {
             previous.activate(options: [])
+        } else if NSApp.isActive {
+            NSApp.hide(nil)
         }
         lastApplication = nil
     }
