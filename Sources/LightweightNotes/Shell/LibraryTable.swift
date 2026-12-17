@@ -130,6 +130,7 @@ final class LibraryCell: NSTableCellView {
     let caption = NSTextField(labelWithString: "")
     let icon = NSImageView()
     let auxiliary = NSImageView()
+    let thumbnail = NSImageView()
     let disclosure = NSButton()
     let separator = NSBox()
     var arrange: ((LibraryCell, CGFloat, CGFloat) -> Void)?
@@ -148,6 +149,11 @@ final class LibraryCell: NSTableCellView {
         }
         addSubview(icon)
         addSubview(auxiliary)
+        thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        thumbnail.wantsLayer = true
+        thumbnail.layer?.cornerRadius = 5
+        thumbnail.layer?.masksToBounds = true
+        addSubview(thumbnail)
         separator.boxType = .separator
         addSubview(separator)
         disclosure.isBordered = false
@@ -180,6 +186,8 @@ final class LibraryCell: NSTableCellView {
         icon.frame = .zero
         auxiliary.image = nil
         auxiliary.frame = .zero
+        thumbnail.image = nil
+        thumbnail.frame = .zero
         icon.contentTintColor = .secondaryLabelColor
         auxiliary.contentTintColor = .secondaryLabelColor
         separator.isHidden = true
@@ -226,7 +234,7 @@ final class LibraryCell: NSTableCellView {
         }
     }
 
-    func configure(item: ListRow, formattedDate: String, gallery: Bool) {
+    func configure(item: ListRow, formattedDate: String, attachment: NSImage?) {
         reset()
         switch item {
         case .section(let label, let collapsed):
@@ -253,7 +261,8 @@ final class LibraryCell: NSTableCellView {
                 auxiliary.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Folder")
                 caption.stringValue = folder
             }
-            let glyph = note.isLocked ? "lock.fill" : note.isPinned ? "pin.fill" : note.hasAttachments ? "paperclip" : nil
+            thumbnail.image = attachment
+            let glyph = note.isLocked ? "lock.fill" : note.isPinned ? "pin.fill" : note.hasAttachments && attachment == nil ? "paperclip" : nil
             if let glyph {
                 icon.image = NSImage(systemSymbolName: glyph, accessibilityDescription: note.isLocked ? "Locked" : note.isPinned ? "Pinned" : "Attachment")
                 if note.isPinned { icon.contentTintColor = .systemYellow }
@@ -261,16 +270,22 @@ final class LibraryCell: NSTableCellView {
             separator.isHidden = false
             arrange = { cell, width, height in
                 let start: CGFloat = 35
-                let top: CGFloat = gallery ? 14 : 8
+                let top: CGFloat = 8
+                var contentWidth = width - 20
+                if cell.thumbnail.image != nil {
+                    let size = min(height - 16, 48)
+                    cell.thumbnail.frame = NSRect(x: contentWidth - size, y: (height - size) / 2, width: size, height: size)
+                    contentWidth -= size + 6
+                }
                 cell.icon.frame = NSRect(x: 17, y: top + 2, width: 14, height: 14)
-                cell.title.frame = NSRect(x: start, y: top, width: width - start - 20, height: 17)
+                cell.title.frame = NSRect(x: start, y: top, width: contentWidth - start, height: 17)
                 let dateWidth = max(65, ceil(cell.date.intrinsicContentSize.width) + 4)
                 cell.date.frame = NSRect(x: start, y: top + 18, width: dateWidth, height: 16)
                 let previewX = start + dateWidth + 5
-                cell.subtitle.frame = NSRect(x: previewX, y: top + 18, width: max(0, width - previewX - 20), height: 16)
+                cell.subtitle.frame = NSRect(x: previewX, y: top + 18, width: max(0, contentWidth - previewX), height: 16)
                 if folder != nil {
                     cell.auxiliary.frame = NSRect(x: start, y: top + 37, width: 14, height: 13)
-                    cell.caption.frame = NSRect(x: start + 18, y: top + 35, width: width - start - 38, height: 16)
+                    cell.caption.frame = NSRect(x: start + 18, y: top + 35, width: contentWidth - start - 18, height: 16)
                 }
                 cell.separator.frame = NSRect(x: start, y: height - 1, width: width - start - 17, height: 1)
             }

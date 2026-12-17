@@ -192,7 +192,7 @@ extension NotesViewController: NSToolbarDelegate, NSSearchFieldDelegate, NSMenuD
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.moveDown(_:)) {
-            view.window?.makeFirstResponder(list)
+            focusList(nil)
             return true
         }
         if commandSelector == #selector(NSResponder.insertNewline(_:)), library.selectedNoteID != nil {

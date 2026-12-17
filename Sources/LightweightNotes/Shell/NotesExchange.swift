@@ -19,7 +19,8 @@ extension NotesViewController {
 
     private func printOperation(for note: Note, info: NSPrintInfo) -> NSPrintOperation {
         let width = max(200, info.paperSize.width - info.leftMargin - info.rightMargin)
-        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 30))
+        let text = NSTextView(usingTextLayoutManager: false)
+        text.frame = NSRect(x: 0, y: 0, width: width, height: 30)
         text.textStorage?.setAttributedString(library.content(for: note.id))
         text.drawsBackground = false
         text.isVerticallyResizable = true
@@ -52,32 +53,10 @@ extension NotesViewController {
                 operation.showsProgressPanel = false
                 if !operation.run() { presentProblem("Couldn’t export this note as PDF.") }
             } else {
-                do { try markdown(library.content(for: note.id)).write(to: url, atomically: true, encoding: .utf8) }
+                do { try NoteMarkdown.encode(library.content(for: note.id)).write(to: url, atomically: true, encoding: .utf8) }
                 catch { presentProblem(error.localizedDescription) }
             }
         }
-    }
-
-    private func markdown(_ content: NSAttributedString) -> String {
-        var result = ""
-        let raw = content.string as NSString
-        var offset = 0
-        while offset < raw.length {
-            let range = raw.paragraphRange(for: NSRange(location: offset, length: 0))
-            var text = raw.substring(with: range)
-            if let font = content.attribute(.font, at: offset, effectiveRange: nil) as? NSFont,
-               NSFontManager.shared.traits(of: font).contains(.boldFontMask) {
-                if font.pointSize >= 19 { text = "# " + text }
-                else if font.pointSize >= 16 { text = "## " + text }
-                else if font.pointSize >= 14 { text = "### " + text }
-            }
-            for (prefix, replacement) in [("• ", "- "), ("✓ ", "- [x] "), ("– ", "- "), ("│  ", "> "), ("☑ ", "- [x] "), ("☐ ", "- [ ] "), ("◯ ", "- [ ] ")] where text.hasPrefix(prefix) {
-                text = replacement + text.dropFirst(prefix.count)
-            }
-            result += text.replacingOccurrences(of: "\u{fffc}", with: "[Attachment]")
-            offset = NSMaxRange(range)
-        }
-        return result
     }
 
     @objc func importNotes(_ sender: Any?) {
@@ -92,13 +71,7 @@ extension NotesViewController {
             var failures: [String] = []
             for url in panel.urls {
                 do {
-                    let content: NSAttributedString
-                    if ["txt", "md", "markdown"].contains(url.pathExtension.lowercased()) {
-                        let string = try String(contentsOf: url, encoding: .utf8)
-                        content = NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: 13)])
-                    } else {
-                        content = try NSAttributedString(url: url, options: [.timeout: 5], documentAttributes: nil)
-                    }
+                    let content = try NoteImport.read(url)
                     let note = library.createNote()
                     invalidateRenderedNote()
                     library.updateContent(content, for: note.id)

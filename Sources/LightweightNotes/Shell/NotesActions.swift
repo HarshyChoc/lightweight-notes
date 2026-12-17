@@ -9,6 +9,14 @@ extension NotesViewController {
     @objc func newNote(_ sender: Any?) {
         if gallery { showList(nil) }
         search.endSearchInteraction()
+        // Repeated ⌘N should keep the current empty draft. A pinned note,
+        // password-protected note or attachment-only note is intentional.
+        if let note = library.selectedNote, editable, !note.isPinned, !note.isProtected,
+           !note.hasAttachments, note.plainText.isEmpty, library.searchText.isEmpty,
+           library.scope == .folder(note.folderID) || (library.scope == .all && note.folderID == NoteFolder.defaultID) {
+            focusEditor()
+            return
+        }
         library.createNote()
         focusEditor()
     }

@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A collection view reuses cards as they scroll off screen. Only visible
 /// attachments are decoded, and protected notes never contribute thumbnails.
@@ -173,18 +175,26 @@ private final class GallerySurface: NSView {
 }
 
 extension NotesViewController {
-    func thumbnail(for note: Note) -> NSImage? {
+    func thumbnail(for note: Note, maximumSize: Int = 400) -> NSImage? {
         guard !note.isLocked, note.hasAttachments else { return nil }
         let text = library.content(for: note.id)
         var image: NSImage?
         text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, stop in
             guard let file = value as? NSTextAttachment else { return }
-            if let wrapper = file.fileWrapper, wrapper.isRegularFile, let data = wrapper.regularFileContents, let decoded = NSImage(data: data) {
-                image = decoded
+            let previewOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: maximumSize
+            ]
+            if let wrapper = file.fileWrapper, wrapper.isRegularFile, let data = wrapper.regularFileContents,
+               let source = CGImageSourceCreateWithData(data as CFData, nil),
+               let decoded = CGImageSourceCreateThumbnailAtIndex(source, 0, previewOptions as CFDictionary) {
+                image = NSImage(cgImage: decoded, size: .zero)
             } else if let preview = file.image {
                 image = preview
             } else if let name = file.fileWrapper?.preferredFilename {
-                image = NSWorkspace.shared.icon(forFile: name)
+                let type = UTType(filenameExtension: (name as NSString).pathExtension) ?? .data
+                image = NSWorkspace.shared.icon(for: type)
             }
             if image != nil { stop.pointee = true }
         }

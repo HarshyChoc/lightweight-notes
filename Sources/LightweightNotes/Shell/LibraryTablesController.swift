@@ -4,19 +4,13 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
     private func sidebarRows() -> [FolderRow] {
         let children = Dictionary(grouping: library.folders, by: \.parentID)
         var rows: [FolderRow] = []
-        var tagCounts: [String: Int] = [:]
-        var noteCounts: [UUID: Int] = [:]
-        for note in library.notes where !note.isDeleted {
-            noteCounts[note.folderID, default: 0] += 1
-            for tag in note.tags { tagCounts[tag.lowercased(), default: 0] += 1 }
-        }
         func append(_ scope: NoteScope, _ symbol: String, depth: Int = 0,
-                    hasChildren: Bool = false, collapsed: Bool = false, count: Int? = nil) {
-            rows.append(.folder(scope, scopeTitle(scope), symbol, count ?? library.count(in: scope),
+                    hasChildren: Bool = false, collapsed: Bool = false) {
+            rows.append(.folder(scope, scopeTitle(scope), symbol, library.count(in: scope),
                                 depth, hasChildren, collapsed))
         }
         if library.folders.contains(where: \.isQuick) {
-            append(.folder(NoteFolder.quickID), "note", count: noteCounts[NoteFolder.quickID, default: 0])
+            append(.folder(NoteFolder.quickID), "note")
         }
         rows.append(.header("On My Mac"))
         append(.all, "folder")
@@ -24,8 +18,7 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
             for folder in children[parent] ?? [] where !folder.isQuick {
                 let expanded = !collapsedFolders.contains(folder.id)
                 append(.folder(folder.id), folder.isSmart ? "folder.badge.gearshape" : "folder",
-                       depth: depth, hasChildren: children[folder.id] != nil, collapsed: !expanded,
-                       count: folder.isSmart ? nil : noteCounts[folder.id, default: 0])
+                       depth: depth, hasChildren: children[folder.id] != nil, collapsed: !expanded)
                 if expanded { visit(folder.id, depth + 1) }
             }
         }
@@ -34,7 +27,7 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
         let tags = library.tags
         if !tags.isEmpty {
             rows.append(.header("Tags"))
-            for tag in tags { append(.tag(tag), "number", count: tagCounts[tag.lowercased(), default: 0]) }
+            for tag in tags { append(.tag(tag), "number") }
         }
         return rows
     }
@@ -58,8 +51,9 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
     }
 
     private func listDate(_ note: Note) -> Date {
+        if library.sortOrder == .created { return note.createdAt }
         if let deleted = note.deletedAt { return deleted }
-        return library.sortOrder == .created ? note.createdAt : note.modifiedAt
+        return note.modifiedAt
     }
 
     private func rows(for notes: [Note]) -> [ListRow] {
@@ -161,7 +155,8 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
                 date = Calendar.current.isDateInToday(shown) ? shown.formatted(date: .omitted, time: .shortened) :
                     shown.formatted(date: .numeric, time: .omitted)
             }
-            cell.configure(item: item, formattedDate: date, gallery: gallery)
+            let image = item.note.flatMap { thumbnail(for: $0, maximumSize: 96) }
+            cell.configure(item: item, formattedDate: date, attachment: image)
             if case .section(let name, _) = item {
                 cell.onDisclosure = { [weak self] in
                     guard let self else { return }
@@ -181,6 +176,31 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
         } else if table === list, listRows.indices.contains(row), let note = listRows[row].note {
             library.selectNote(note.id)
         }
+    }
+
+    func tableView(_ tableView: NSTableView, rowActionsForRow row: Int,
+                   edge: NSTableView.RowActionEdge) -> [NSTableViewRowAction] {
+        guard tableView === list, listRows.indices.contains(row), let note = listRows[row].note else { return [] }
+        if edge == .trailing {
+            let action = NSTableViewRowAction(style: .destructive, title: "Delete") { [weak self] _, _ in
+                self?.library.selectNote(note.id)
+                self?.deleteNote(nil)
+            }
+            action.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Delete")
+            return [action]
+        }
+        let name = note.isDeleted ? "Recover" : note.isPinned ? "Unpin" : "Pin"
+        let action = NSTableViewRowAction(style: .regular, title: name) { [weak self] _, _ in
+            if note.isDeleted { self?.library.restoreNote(note.id) }
+            else {
+                self?.collapsedGroups.remove("Pinned")
+                self?.library.togglePin(note.id)
+            }
+        }
+        action.backgroundColor = .systemOrange
+        let symbol = note.isDeleted ? "arrow.uturn.backward" : note.isPinned ? "pin.slash" : "pin"
+        action.image = NSImage(systemSymbolName: symbol, accessibilityDescription: name)
+        return [action]
     }
 
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
