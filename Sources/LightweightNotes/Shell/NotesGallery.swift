@@ -2,10 +2,10 @@ import AppKit
 
 /// A collection view reuses cards as they scroll off screen. Only visible
 /// attachments are decoded, and protected notes never contribute thumbnails.
-final class NotesGallery: NSCollectionView, NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
-    private var notes: [Note] = []
-    private var folders: [UUID: String] = [:]
-    private static let cardID = NSUserInterfaceItemIdentifier("NoteCard")
+final class NotesGallery: NSCollectionView {
+    fileprivate var displayedNotes: [Note] = []
+    fileprivate var displayedFolders: [UUID: String] = [:]
+    fileprivate static let cardID = NSUserInterfaceItemIdentifier("NoteCard")
     weak var owner: NotesViewController?
 
     func scroller(owner: NotesViewController) -> NSScrollView {
@@ -17,8 +17,8 @@ final class NotesGallery: NSCollectionView, NSCollectionViewDataSource, NSCollec
         collectionViewLayout = layout
         backgroundColors = [.clear]
         register(GalleryCard.self, forItemWithIdentifier: Self.cardID)
-        dataSource = self
-        delegate = self
+        dataSource = owner
+        delegate = owner
         isSelectable = true
         allowsMultipleSelection = false
         setAccessibilityLabel("Notes Gallery")
@@ -34,12 +34,12 @@ final class NotesGallery: NSCollectionView, NSCollectionViewDataSource, NSCollec
 
     func display(_ visible: [Note], selected: UUID?, folders allFolders: [NoteFolder]) {
         let names = Dictionary(uniqueKeysWithValues: allFolders.map { ($0.id, $0.name) })
-        if notes != visible || names != folders {
-            notes = visible
-            folders = names
+        if displayedNotes != visible || names != displayedFolders {
+            displayedNotes = visible
+            displayedFolders = names
             reloadData()
         }
-        if let index = notes.firstIndex(where: { $0.id == selected }) {
+        if let index = displayedNotes.firstIndex(where: { $0.id == selected }) {
             let path = IndexPath(item: index, section: 0)
             if selectionIndexPaths != [path] {
                 selectItems(at: [path], scrollPosition: .nearestHorizontalEdge)
@@ -47,46 +47,17 @@ final class NotesGallery: NSCollectionView, NSCollectionViewDataSource, NSCollec
         } else { deselectAll(nil) }
     }
 
-    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { notes.count }
-
-    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
-                        sizeForItemAt indexPath: IndexPath) -> NSSize {
-        let available = max(145, bounds.width - 36)
-        let columns = max(1, floor((available + 14) / 214))
-        return NSSize(width: floor((available + 14) / columns) - 14, height: 188)
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
-        let item = makeItem(withIdentifier: Self.cardID, for: indexPath) as! GalleryCard
-        let note = notes[indexPath.item]
-        item.configure(note, folder: folders[note.folderID], image: owner?.thumbnail(for: note))
-        return item
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
-        guard let owner, !owner.updating, let index = indexPaths.first?.item, notes.indices.contains(index) else { return }
-        owner.library.selectNote(notes[index].id)
-    }
-
-    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
-        let note = notes[indexPath.item]
-        guard !note.isDeleted else { return nil }
-        let paste = NSPasteboardItem()
-        paste.setString(note.id.uuidString, forType: .noteID)
-        return paste
-    }
-
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let index = indexPathForItem(at: convert(event.locationInWindow, from: nil))?.item,
-              notes.indices.contains(index) else { return owner?.listMenu() }
-        owner?.library.selectNote(notes[index].id)
+              displayedNotes.indices.contains(index) else { return owner?.listMenu() }
+        owner?.library.selectNote(displayedNotes[index].id)
         return owner?.noteMenu()
     }
 
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2, let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)),
-           notes.indices.contains(path.item) {
-            owner?.library.selectNote(notes[path.item].id)
+           displayedNotes.indices.contains(path.item) {
+            owner?.library.selectNote(displayedNotes[path.item].id)
             owner?.openSelection(nil)
         } else { super.mouseDown(with: event) }
     }
@@ -98,6 +69,38 @@ final class NotesGallery: NSCollectionView, NSCollectionViewDataSource, NSCollec
         default: super.keyDown(with: event)
         }
     }
+}
+
+extension NotesViewController: NSCollectionViewDataSource, NSCollectionViewDelegateFlowLayout {
+    func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { grid.displayedNotes.count }
+
+    func collectionView(_ collectionView: NSCollectionView, layout collectionViewLayout: NSCollectionViewLayout,
+                        sizeForItemAt indexPath: IndexPath) -> NSSize {
+        let available = max(145, grid.bounds.width - 36)
+        let columns = max(1, floor((available + 14) / 214))
+        return NSSize(width: floor((available + 14) / columns) - 14, height: 188)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
+        let item = grid.makeItem(withIdentifier: NotesGallery.cardID, for: indexPath) as! GalleryCard
+        let note = grid.displayedNotes[indexPath.item]
+        item.configure(note, folder: grid.displayedFolders[note.folderID], image: thumbnail(for: note))
+        return item
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, didSelectItemsAt indexPaths: Set<IndexPath>) {
+        guard !updating, let index = indexPaths.first?.item, grid.displayedNotes.indices.contains(index) else { return }
+        library.selectNote(grid.displayedNotes[index].id)
+    }
+
+    func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> (any NSPasteboardWriting)? {
+        let note = grid.displayedNotes[indexPath.item]
+        guard !note.isDeleted else { return nil }
+        let paste = NSPasteboardItem()
+        paste.setString(note.id.uuidString, forType: .noteID)
+        return paste
+    }
+
 }
 
 private final class GalleryCard: NSCollectionViewItem {
@@ -176,7 +179,7 @@ extension NotesViewController {
         var image: NSImage?
         text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, stop in
             guard let file = value as? NSTextAttachment else { return }
-            if let data = file.fileWrapper?.regularFileContents, let decoded = NSImage(data: data) {
+            if let wrapper = file.fileWrapper, wrapper.isRegularFile, let data = wrapper.regularFileContents, let decoded = NSImage(data: data) {
                 image = decoded
             } else if let preview = file.image {
                 image = preview
