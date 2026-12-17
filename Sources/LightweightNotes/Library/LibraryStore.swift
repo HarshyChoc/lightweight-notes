@@ -6,8 +6,8 @@ struct LibraryError: LocalizedError {
     init(_ description: String) { errorDescription = description }
 }
 
-/// Keep rich data out of the index. A single transaction commits the revised index
-/// and just the bodies that changed together, including on a password change.
+/// Keep individual summaries and rich data out of the index. A single transaction
+/// commits the revised index and changed notes together, including on a password change.
 final class LibraryStore {
     private var handle: OpaquePointer?
     private var dataVersion: Int32 = 0
@@ -76,6 +76,28 @@ final class LibraryStore {
         }
     }
 
+    func readSummaries() throws -> [UUID: Note] {
+        let statement = try prepare("SELECT bytes FROM documents WHERE id GLOB 'summary:*'")
+        defer { sqlite3_finalize(statement) }
+        let decoder = PropertyListDecoder()
+        var result = [UUID: Note]()
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return result
+            case SQLITE_ROW:
+                guard let pointer = sqlite3_column_blob(statement, 0) else {
+                    throw LibraryError("A saved note summary is unreadable.")
+                }
+                let data = Data(bytes: pointer, count: Int(sqlite3_column_bytes(statement, 0)))
+                let note = try decoder.decode(Note.self, from: data)
+                guard result.updateValue(note, forKey: note.id) == nil else {
+                    throw LibraryError("The library contains duplicate note identifiers.")
+                }
+            default: throw failure
+            }
+        }
+    }
+
     private func write(_ bytes: Data, id: String) throws {
         let statement = try prepare("INSERT OR REPLACE INTO documents (id, bytes) VALUES (?, ?)", id: id)
         defer { sqlite3_finalize(statement) }
@@ -85,7 +107,7 @@ final class LibraryStore {
         guard result == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw failure }
     }
 
-    func commit(index: Data, bodies: [UUID: Data], removed: Set<UUID>) throws {
+    func commit(index: Data, summaries: [UUID: Data], bodies: [UUID: Data], removed: Set<UUID>) throws {
         try execute("BEGIN IMMEDIATE")
         do {
             // A second process must not silently replace a more recent index.
@@ -93,9 +115,10 @@ final class LibraryStore {
                 throw LibraryError("Another copy of Lightweight Notes has changed this library. Copy your edits before reopening the app.")
             }
             try write(index, id: "index")
+            for (id, data) in summaries { try write(data, id: "summary:" + id.uuidString) }
             for (id, data) in bodies { try write(data, id: id.uuidString) }
             for id in removed {
-                let statement = try prepare("DELETE FROM documents WHERE id = ?", id: id.uuidString)
+                let statement = try prepare("DELETE FROM documents WHERE id IN (?1, 'summary:' || ?1)", id: id.uuidString)
                 defer { sqlite3_finalize(statement) }
                 guard sqlite3_step(statement) == SQLITE_DONE else { throw failure }
             }

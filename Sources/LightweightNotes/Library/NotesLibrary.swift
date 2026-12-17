@@ -5,11 +5,17 @@ final class NotesLibrary {
     var onChange: (() -> Void)?
     var onError: ((String) -> Void)?
     private(set) var lastError: String?
-    private(set) var notes: [Note] = []
-    private(set) var folders = [NoteFolder(id: NoteFolder.defaultID, name: "Notes")]
+    private(set) var notes: [Note] = [] {
+        didSet { listCache = nil; sidebarCache = nil }
+    }
+    private(set) var folders = [NoteFolder(id: NoteFolder.defaultID, name: "Notes")] {
+        didSet { listCache = nil; sidebarCache = nil }
+    }
     private(set) var selectedNoteID: UUID?
-    private(set) var scope: NoteScope = .all
-    var selectedNote: Note? { notes.first { $0.id == selectedNoteID } }
+    private(set) var scope: NoteScope = .all {
+        didSet { listCache = nil }
+    }
+    var selectedNote: Note? { selectedNoteID.flatMap { positions[$0] }.map { notes[$0] } }
 
     var searchText: String {
         get { query }
@@ -22,29 +28,30 @@ final class NotesLibrary {
         }
     }
     var sortOrder: NoteSortOrder = .modified {
-        didSet { if oldValue != sortOrder { changed() } }
+        didSet { if oldValue != sortOrder { listCache = nil; changed() } }
     }
     var ascending = false {
-        didSet { if oldValue != ascending { changed() } }
+        didSet { if oldValue != ascending { listCache = nil; changed() } }
     }
     var visibleNotes: [Note] {
+        if let listCache { return listCache }
         let terms = query.noteSearchTerms
-        return filtered(in: scope, editing: editingID).filter { note in
+        let result = filtered(in: scope, editing: editingID).filter { note in
             note.id == editingID || note.matches(terms)
         }.sorted(by: precedes)
+        listCache = result
+        return result
     }
-    var tags: [String] {
-        var seen = Set<String>()
-        return notes.filter { !$0.isDeleted }.flatMap(\.tags)
-            .filter { seen.insert($0.lowercased()).inserted }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
+    var tags: [String] { sidebar.tags }
     var canUndoDelete: Bool { !deletions.isEmpty }
     var hasUnsavedChanges: Bool { dirty }
 
     private struct Index: Codable {
         let version: Int
-        let notes: [Note]
+        // Version 1 stored every summary inline. Convert it atomically at the
+        // next successful save so existing libraries remain readable.
+        let notes: [Note]?
+        let noteIDs: [UUID]?
         let folders: [NoteFolder]
         let sortOrder: NoteSortOrder
         let ascending: Bool
@@ -57,9 +64,17 @@ final class NotesLibrary {
     }
 
     private var store: LibraryStore?
-    private var query = ""
+    private var committedSummaries: [UUID: Note] = [:]
+    private var positions: [UUID: Int] = [:]
+    private var listCache: [Note]?
+    private var sidebarCache: SidebarSummary?
+    private var query = "" {
+        didSet { listCache = nil }
+    }
     // Keep a note in place if its last search term or tag disappears while typing.
-    private var editingID: UUID?
+    private var editingID: UUID? {
+        didSet { listCache = nil }
+    }
     private var deletions: [Deletion] = []
     private var keys: [UUID: NotePassword] = [:]
     private var pending: [UUID: NSAttributedString] = [:]
@@ -81,14 +96,27 @@ final class NotesLibrary {
             let database = try LibraryStore(directory: directory ?? Self.defaultDirectory)
             if let saved = try database.read("index") {
                 let index = try PropertyListDecoder().decode(Index.self, from: saved)
-                guard index.version == 1,
-                      index.folders.contains(where: \.isDefault),
-                      Set(index.notes.map(\.id)).count == index.notes.count,
+                let records: [Note]
+                if index.version == 1, let inline = index.notes {
+                    records = inline
+                } else if index.version == 2, let ids = index.noteIDs {
+                    let savedNotes = try database.readSummaries()
+                    records = ids.compactMap { savedNotes[$0] }
+                    guard records.count == ids.count, records.count == savedNotes.count else {
+                        throw LibraryError("The library index and note summaries don’t match.")
+                    }
+                    committedSummaries = savedNotes
+                } else {
+                    throw LibraryError("This library uses an unsupported format.")
+                }
+                guard index.folders.contains(where: \.isDefault),
+                      Set(records.map(\.id)).count == records.count,
                       Set(index.folders.map(\.id)).count == index.folders.count else {
                     throw LibraryError("Unknown or damaged library format.")
                 }
                 folders = index.folders
-                notes = index.notes
+                notes = records
+                rebuildPositions()
                 sortOrder = index.sortOrder
                 ascending = index.ascending
                 scope = index.scope
@@ -133,7 +161,14 @@ final class NotesLibrary {
         return comparison == (ascending ? .orderedAscending : .orderedDescending)
     }
 
-    func count(in scope: NoteScope) -> Int { filtered(in: scope).count }
+    private var sidebar: SidebarSummary {
+        if let sidebarCache { return sidebarCache }
+        let summary = SidebarSummary(notes: notes, folders: folders)
+        sidebarCache = summary
+        return summary
+    }
+
+    func count(in scope: NoteScope) -> Int { sidebar.count(in: scope) }
 
     func selectNote(_ id: UUID?) {
         guard selectedNoteID != id else { return }
@@ -207,6 +242,7 @@ final class NotesLibrary {
         note.summarize(content)
         note.salt = key?.salt
         keys[note.id] = key
+        positions[note.id] = notes.count
         notes.append(note)
         pending[note.id] = NSAttributedString(attributedString: content)
         query = ""
@@ -218,7 +254,7 @@ final class NotesLibrary {
 
     func content(for id: UUID) -> NSAttributedString {
         let empty = NSAttributedString(string: "")
-        guard let note = notes.first(where: { $0.id == id }), !note.isLocked else { return empty }
+        guard let i = index(id), !notes[i].isLocked else { return empty }
         do {
             return try load(id)
         } catch {
@@ -250,9 +286,39 @@ final class NotesLibrary {
               !unreadable.contains(id) else { return }
         let snapshot = NSAttributedString(attributedString: content)
         pending[id] = snapshot
-        notes[index].summarize(snapshot)
-        notes[index].modifiedAt = Date()
-        if selectedNoteID == id { editingID = id }
+        let original = notes[index]
+        var updated = original
+        updated.summarize(snapshot)
+        updated.modifiedAt = Date()
+        var previousList = listCache
+        var previousSidebar = sidebarCache
+        notes[index] = updated
+        if original.tags == updated.tags {
+            previousSidebar?.updateSmartFolders(from: original, to: updated)
+            sidebarCache = previousSidebar
+        }
+        if selectedNoteID == id {
+            editingID = id
+            // The selected note stays visible while editing. Move just that row
+            // instead of re-filtering and re-sorting the entire library per key.
+            if let row = previousList?.firstIndex(where: { $0.id == id }), var list = previousList {
+                previousList = nil
+                if (row == 0 || precedes(list[row - 1], updated)) &&
+                    (row + 1 == list.count || precedes(updated, list[row + 1])) {
+                    list[row] = updated
+                } else {
+                    list.remove(at: row)
+                    var low = 0, high = list.count
+                    while low < high {
+                        let mid = (low + high) / 2
+                        if precedes(list[mid], updated) { low = mid + 1 }
+                        else { high = mid }
+                    }
+                    list.insert(updated, at: low)
+                }
+                listCache = list
+            }
+        }
         changed()
     }
 
@@ -289,15 +355,24 @@ final class NotesLibrary {
                 encoded[id] = data
             }
         }
-        var safeNotes = notes
-        for i in safeNotes.indices where safeNotes[i].isProtected { safeNotes[i].redact() }
-        let safeScope: NoteScope
-        if case .tag = scope { safeScope = .all } else { safeScope = scope }
-        let index = Index(version: 1, notes: safeNotes, folders: folders, sortOrder: sortOrder,
-                          ascending: ascending, scope: safeScope, selectedNoteID: selectedNoteID)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
-        try store.commit(index: encoder.encode(index), bodies: encoded, removed: removed)
+        var updatedSummaries = [UUID: Note]()
+        var summaries = [UUID: Data]()
+        for var note in notes {
+            if note.isProtected { note.redact() }
+            if note != committedSummaries[note.id] {
+                updatedSummaries[note.id] = note
+                summaries[note.id] = try encoder.encode(note)
+            }
+        }
+        let safeScope: NoteScope
+        if case .tag = scope { safeScope = .all } else { safeScope = scope }
+        let index = Index(version: 2, notes: nil, noteIDs: notes.map(\.id), folders: folders, sortOrder: sortOrder,
+                          ascending: ascending, scope: safeScope, selectedNoteID: selectedNoteID)
+        try store.commit(index: encoder.encode(index), summaries: summaries, bodies: encoded, removed: removed)
+        committedSummaries.merge(updatedSummaries) { _, updated in updated }
+        for id in removed { committedSummaries.removeValue(forKey: id) }
         for (id, body) in pending { cache.setObject(body, forKey: id as NSUUID) }
         pending.removeAll()
         sealedPending.removeAll()
@@ -312,7 +387,10 @@ final class NotesLibrary {
         onError?(message)
     }
 
-    private func index(_ id: UUID) -> Int? { notes.firstIndex { $0.id == id } }
+    private func rebuildPositions() {
+        positions = Dictionary(uniqueKeysWithValues: notes.enumerated().map { ($0.element.id, $0.offset) })
+    }
+    private func index(_ id: UUID) -> Int? { positions[id] }
     private func folder(_ id: UUID) -> NoteFolder? { folders.first { $0.id == id } }
 }
 
@@ -393,6 +471,7 @@ extension NotesLibrary {
         }
         removed.formUnion(ids)
         notes.removeAll { ids.contains($0.id) }
+        rebuildPositions()
         discardUndo(for: ids)
         reconcileSelection()
         changed()
