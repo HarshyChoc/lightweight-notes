@@ -4,3 +4,16 @@
 dist/
 *.xcuserstate
 xcuserdata/
+
+# Local notes and signing materials
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+*.p12
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+!.env.example
