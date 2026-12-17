@@ -1,0 +1,31 @@
+name: Bug report
+description: Report a problem with the editor, library, shortcut or window.
+body:
+  - type: markdown
+    attributes:
+      value: Please use fictional note contents. Leave personal notes, databases and passwords out of public reports.
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac model
+      placeholder: macOS 26.6, MacBook Air M3
+    validations:
+      required: true
+  - type: input
+    id: build
+    attributes:
+      label: App version or Git commit
+      placeholder: Run git rev-parse --short HEAD in the project folder
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: For window or gesture issues, include the active app, full-screen state and number of displays.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
