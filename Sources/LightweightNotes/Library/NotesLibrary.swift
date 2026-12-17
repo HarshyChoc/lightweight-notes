@@ -63,6 +63,8 @@ final class NotesLibrary {
     private var deletions: [Deletion] = []
     private var keys: [UUID: NotePassword] = [:]
     private var pending: [UUID: NSAttributedString] = [:]
+    // A failed disk write must not leave edited notes unlocked when hidden.
+    private var sealedPending: [UUID: Data] = [:]
     private var removed: Set<UUID> = []
     private var unreadable: Set<UUID> = []
     private var dirty = false
@@ -174,6 +176,14 @@ final class NotesLibrary {
     }
 
     @discardableResult
+    func createQuickNote() -> Note {
+        if folder(NoteFolder.quickID) == nil {
+            folders.append(NoteFolder(id: NoteFolder.quickID, name: NoteFolder.quickName))
+        }
+        return createNote(in: NoteFolder.quickID)
+    }
+
+    @discardableResult
     func createNote(in folderID: UUID? = nil) -> Note {
         var destination = NoteFolder.defaultID
         var initialText = ""
@@ -226,8 +236,8 @@ final class NotesLibrary {
     }
 
     private func load(_ id: UUID, key: NotePassword? = nil) throws -> NSAttributedString {
-        if let body = pending[id] ?? cache.object(forKey: id as NSUUID) { return body }
-        guard var bytes = try store?.read(id.uuidString) else { throw LibraryError("Missing note data.") }
+        if key == nil, let body = pending[id] ?? cache.object(forKey: id as NSUUID) { return body }
+        guard var bytes = try sealedPending[id] ?? store?.read(id.uuidString) else { throw LibraryError("Missing note data.") }
         if let password = key ?? keys[id] { bytes = try password.decrypt(bytes, id: id) }
         let body = try NSAttributedString.note(from: bytes)
         cache.setObject(body, forKey: id as NSUUID)
@@ -267,7 +277,7 @@ final class NotesLibrary {
         saveTask = nil
         guard dirty else { return }
         guard let store else { throw LibraryError("No writable library is available.") }
-        var encoded: [UUID: Data] = [:]
+        var encoded = sealedPending
         for (id, content) in pending {
             let data = try content.noteData()
             if let key = keys[id] {
@@ -290,6 +300,7 @@ final class NotesLibrary {
         try store.commit(index: encoder.encode(index), bodies: encoded, removed: removed)
         for (id, body) in pending { cache.setObject(body, forKey: id as NSUUID) }
         pending.removeAll()
+        sealedPending.removeAll()
         removed.removeAll()
         dirty = false
         lastError = nil
@@ -375,6 +386,7 @@ extension NotesLibrary {
         guard !ids.isEmpty else { return }
         for id in ids {
             pending.removeValue(forKey: id)
+            sealedPending.removeValue(forKey: id)
             keys.removeValue(forKey: id)
             cache.removeObject(forKey: id as NSUUID)
             unreadable.remove(id)
@@ -426,7 +438,7 @@ extension NotesLibrary {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let filter = smartQuery?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, filter?.isEmpty != true,
-              parentID.map({ folder($0)?.isSmart == false }) ?? true else { return nil }
+              parentID.map({ $0 != NoteFolder.quickID && folder($0)?.isSmart == false }) ?? true else { return nil }
         let result = NoteFolder(id: UUID(), name: availableName(trimmed, parentID: parentID),
                                 parentID: parentID, smartQuery: filter)
         folders.append(result)
@@ -438,7 +450,8 @@ extension NotesLibrary {
         let siblings = folders.filter { $0.parentID == parentID && $0.id != excluding }
         var result = requested
         var number = 2
-        while siblings.contains(where: { $0.name.localizedCaseInsensitiveCompare(result) == .orderedSame }) {
+        while (parentID == nil && result.localizedCaseInsensitiveCompare(NoteFolder.quickName) == .orderedSame) ||
+                siblings.contains(where: { $0.name.localizedCaseInsensitiveCompare(result) == .orderedSame }) {
             result = "\(requested) \(number)"
             number += 1
         }
@@ -447,15 +460,15 @@ extension NotesLibrary {
 
     func renameFolder(_ id: UUID, to name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let i = folders.firstIndex(where: { $0.id == id }), !folders[i].isDefault, !trimmed.isEmpty else { return }
+        guard let i = folders.firstIndex(where: { $0.id == id }), !folders[i].isBuiltIn, !trimmed.isEmpty else { return }
         folders[i].name = availableName(trimmed, parentID: folders[i].parentID, excluding: id)
         changed()
     }
 
     func moveFolder(_ id: UUID, to parentID: UUID?) {
-        guard let i = folders.firstIndex(where: { $0.id == id }), !folders[i].isDefault else { return }
+        guard let i = folders.firstIndex(where: { $0.id == id }), !folders[i].isBuiltIn else { return }
         if let parentID {
-            guard folder(parentID)?.isSmart == false, !subtree(id).contains(parentID) else { return }
+            guard parentID != NoteFolder.quickID, folder(parentID)?.isSmart == false, !subtree(id).contains(parentID) else { return }
         }
         folders[i].name = availableName(folders[i].name, parentID: parentID, excluding: id)
         folders[i].parentID = parentID
@@ -474,7 +487,7 @@ extension NotesLibrary {
     }
 
     func deleteFolder(_ id: UUID) {
-        guard let folder = folder(id), !folder.isDefault else { return }
+        guard let folder = folder(id), !folder.isBuiltIn else { return }
         let ids = subtree(id)
         var moved = [UUID: UUID]()
         let now = Date()
@@ -541,23 +554,31 @@ extension NotesLibrary {
 
     func lockNote(_ id: UUID) {
         guard let i = index(id), keys[id] != nil else { return }
-        flush()
-        guard pending[id] == nil else { return }
         redact(at: i)
+        flush()
         refreshAfterLock()
     }
 
     func lockAll() {
         guard !keys.isEmpty else { return }
-        flush()
-        for i in notes.indices where keys[notes[i].id] != nil && pending[notes[i].id] == nil {
+        for i in notes.indices where keys[notes[i].id] != nil {
             redact(at: i)
         }
+        flush()
         refreshAfterLock()
     }
 
     private func redact(at i: Int) {
         let id = notes[i].id
+        if let body = pending[id], let key = keys[id] {
+            do {
+                sealedPending[id] = try key.encrypt(body.noteData(), id: id)
+                pending.removeValue(forKey: id)
+            } catch {
+                report("Couldn’t lock this note. \(error.localizedDescription)")
+                return
+            }
+        }
         keys.removeValue(forKey: id)
         cache.removeObject(forKey: id as NSUUID)
         notes[i].redact()

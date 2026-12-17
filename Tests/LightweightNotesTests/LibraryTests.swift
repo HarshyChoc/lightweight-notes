@@ -11,6 +11,29 @@ final class LibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testQuickNotesCreatedOnDemandAndRetainedAsBuiltInRoot() async throws {
+        let url = try temporaryDirectory()
+        let library = NotesLibrary(directory: url)
+        XCTAssertFalse(library.folders.contains(where: \.isQuick))
+        let first = library.createQuickNote()
+        let folder = try XCTUnwrap(library.createFolder(named: "Custom"))
+        let second = library.createQuickNote()
+        XCTAssertEqual(library.scope, .folder(NoteFolder.quickID))
+        XCTAssertEqual([first.folderID, second.folderID], [NoteFolder.quickID, NoteFolder.quickID])
+        library.moveFolder(NoteFolder.quickID, to: folder.id)
+        library.renameFolder(NoteFolder.quickID, to: "Renamed")
+        library.deleteFolder(NoteFolder.quickID)
+        library.flush()
+        let reopened = NotesLibrary(directory: url)
+        let quick = reopened.folders.filter(\.isQuick)
+        XCTAssertEqual(quick.count, 1)
+        XCTAssertNil(quick.first?.parentID)
+        XCTAssertEqual(quick.first?.name, NoteFolder.quickName)
+        XCTAssertEqual(reopened.count(in: .folder(NoteFolder.quickID)), 2)
+        XCTAssertEqual(reopened.count(in: .all), 2)
+    }
+
+    @MainActor
     func testEmptyNoteAndRichDocumentRoundTrip() async throws {
         let url = try temporaryDirectory()
         let library = NotesLibrary(directory: url)
@@ -42,6 +65,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(reopened.lastError)
         XCTAssertEqual(result.string, document.string)
         XCTAssertTrue(reopened.selectedNote?.hasAttachments == true)
+        reopened.searchText = "example.txt"
+        XCTAssertEqual(reopened.visibleNotes.map(\.id), [note.id])
         guard result.length == document.length else { return }
         XCTAssertEqual(result.attribute(.font, at: 0, effectiveRange: nil) as? NSFont, font)
         let tableIndex = (result.string as NSString).range(of: "Cell 3").location
@@ -52,6 +77,26 @@ final class LibraryTests: XCTestCase {
         let fileIndex = (result.string as NSString).range(of: "\u{fffc}").location
         let attachment = try XCTUnwrap(result.attribute(.attachment, at: fileIndex, effectiveRange: nil) as? NSTextAttachment)
         XCTAssertEqual(attachment.fileWrapper?.regularFileContents, file.regularFileContents)
+    }
+
+    @MainActor
+    func testAttachmentOnlyTitleAndProtection() async throws {
+        let library = NotesLibrary(directory: try temporaryDirectory())
+        let note = library.createNote()
+        let file = FileWrapper(regularFileWithContents: Data("Sample".utf8))
+        file.preferredFilename = "Budget draft.txt"
+        let body = NSAttributedString(attachment: NSTextAttachment(fileWrapper: file))
+        library.updateContent(body, for: note.id)
+        XCTAssertEqual(library.selectedNote?.title, "Budget draft.txt")
+        try library.protectNote(note.id, password: "temporary")
+        XCTAssertNil(library.selectedNote?.attachmentNames)
+        library.searchText = "budget"
+        XCTAssertTrue(library.visibleNotes.isEmpty)
+        try library.unlockNote(note.id, password: "temporary")
+        XCTAssertEqual(library.visibleNotes.first?.title, "Budget draft.txt")
+        try library.removeProtection(note.id)
+        library.lockAll()
+        XCTAssertFalse(try XCTUnwrap(library.notes.first).isProtected)
     }
 
     @MainActor
@@ -164,6 +209,27 @@ final class LibraryTests: XCTestCase {
         XCTAssertNotNil(other.lastError)
         XCTAssertTrue(other.hasUnsavedChanges)
         XCTAssertEqual(NotesLibrary(directory: url).notes.map(\.id), [saved.id])
+    }
+
+    @MainActor
+    func testPendingPasswordEditLocksEvenWhenSaveFails() async throws {
+        let url = try temporaryDirectory()
+        let library = NotesLibrary(directory: url)
+        let note = library.createNote()
+        let password = "temporary test password"
+        try library.protectNote(note.id, password: password)
+        try library.unlockNote(note.id, password: password)
+        let other = NotesLibrary(directory: url)
+        other.createNote()
+        other.flush()
+        library.updateContent(NSAttributedString(string: "Pending edit"), for: note.id)
+        library.lockAll()
+        XCTAssertTrue(library.hasUnsavedChanges)
+        XCTAssertEqual(library.selectedNote?.isLocked, true)
+        XCTAssertTrue(library.content(for: note.id).string.isEmpty)
+        XCTAssertThrowsError(try library.unlockNote(note.id, password: "incorrect"))
+        try library.unlockNote(note.id, password: password)
+        XCTAssertEqual(library.content(for: note.id).string, "Pending edit")
     }
 
     @MainActor
