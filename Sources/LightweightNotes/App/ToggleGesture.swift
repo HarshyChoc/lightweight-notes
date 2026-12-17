@@ -36,9 +36,17 @@ final class ModifierMonitor {
     private var gesture = ToggleGesture()
     private var tracking = false
     private var suspendedUntilRelease = true
+    private let readFlags: () -> CGEventFlags
+    private let readActivity: () -> UInt32
     private let toggle: () -> Void
 
-    init(toggle: @escaping () -> Void) { self.toggle = toggle }
+    init(readFlags: @escaping () -> CGEventFlags = { CGEventSource.flagsState(.combinedSessionState) },
+         readActivity: @escaping () -> UInt32 = ModifierMonitor.sessionActivity,
+         toggle: @escaping () -> Void) {
+        self.readFlags = readFlags
+        self.readActivity = readActivity
+        self.toggle = toggle
+    }
 
     func start() {
         stop()
@@ -67,7 +75,7 @@ final class ModifierMonitor {
     }
 
     private func poll() {
-        let flags = CGEventSource.flagsState(.combinedSessionState)
+        let flags = readFlags()
         let active = !flags.intersection([.maskCommand, .maskAlternate]).isEmpty
         if suspendedUntilRelease {
             suspendedUntilRelease = active
@@ -75,12 +83,15 @@ final class ModifierMonitor {
         }
         guard active || tracking else { return }
         tracking = active
-        let activity = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+        if gesture.sample(flags: flags, activity: readActivity()) { toggle() }
+    }
+
+    nonisolated private static func sessionActivity() -> UInt32 {
+        CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
             &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyUp)
             &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
             &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: .rightMouseDown)
             &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: .otherMouseDown)
             &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: .scrollWheel)
-        if gesture.sample(flags: flags, activity: activity) { toggle() }
     }
 }
