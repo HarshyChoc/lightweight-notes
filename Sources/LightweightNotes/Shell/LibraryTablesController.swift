@@ -3,18 +3,29 @@ import AppKit
 extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
     private func sidebarRows() -> [FolderRow] {
         let children = Dictionary(grouping: library.folders, by: \.parentID)
-        var rows: [FolderRow] = [.header("On My Mac")]
+        var rows: [FolderRow] = []
+        var tagCounts: [String: Int] = [:]
+        var noteCounts: [UUID: Int] = [:]
+        for note in library.notes where !note.isDeleted {
+            noteCounts[note.folderID, default: 0] += 1
+            for tag in note.tags { tagCounts[tag.lowercased(), default: 0] += 1 }
+        }
         func append(_ scope: NoteScope, _ symbol: String, depth: Int = 0,
-                    hasChildren: Bool = false, collapsed: Bool = false) {
-            rows.append(.folder(scope, scopeTitle(scope), symbol, library.count(in: scope),
+                    hasChildren: Bool = false, collapsed: Bool = false, count: Int? = nil) {
+            rows.append(.folder(scope, scopeTitle(scope), symbol, count ?? library.count(in: scope),
                                 depth, hasChildren, collapsed))
         }
+        if library.folders.contains(where: \.isQuick) {
+            append(.folder(NoteFolder.quickID), "note", count: noteCounts[NoteFolder.quickID, default: 0])
+        }
+        rows.append(.header("On My Mac"))
         append(.all, "folder")
         func visit(_ parent: UUID?, _ depth: Int) {
-            for folder in children[parent] ?? [] {
+            for folder in children[parent] ?? [] where !folder.isQuick {
                 let expanded = !collapsedFolders.contains(folder.id)
                 append(.folder(folder.id), folder.isSmart ? "folder.badge.gearshape" : "folder",
-                       depth: depth, hasChildren: children[folder.id] != nil, collapsed: !expanded)
+                       depth: depth, hasChildren: children[folder.id] != nil, collapsed: !expanded,
+                       count: folder.isSmart ? nil : noteCounts[folder.id, default: 0])
                 if expanded { visit(folder.id, depth + 1) }
             }
         }
@@ -23,7 +34,7 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
         let tags = library.tags
         if !tags.isEmpty {
             rows.append(.header("Tags"))
-            for tag in tags { append(.tag(tag), "number") }
+            for tag in tags { append(.tag(tag), "number", count: tagCounts[tag.lowercased(), default: 0]) }
         }
         return rows
     }
@@ -110,7 +121,7 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
         if tableView === folders { return 32 }
         guard listRows.indices.contains(row) else { return 50 }
         if case .note(_, let folder, _) = listRows[row] { return folder == nil ? 51 : 68 }
-        return 46
+        return 50
     }
 
     func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
@@ -176,7 +187,7 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
         let item = NSPasteboardItem()
         if tableView === list, let note = listRows[row].note, !note.isDeleted {
             item.setString(note.id.uuidString, forType: .noteID)
-        } else if tableView === folders, case .folder(let id)? = folderRows[row].scope, id != NoteFolder.defaultID {
+        } else if tableView === folders, case .folder(let id)? = folderRows[row].scope, id != NoteFolder.defaultID, id != NoteFolder.quickID {
             item.setString(id.uuidString, forType: .folderID)
         } else { return nil }
         return item
@@ -185,13 +196,14 @@ extension NotesViewController: NSTableViewDelegate, NSTableViewDataSource {
     func tableView(_ tableView: NSTableView, validateDrop info: any NSDraggingInfo,
                    proposedRow row: Int, proposedDropOperation op: NSTableView.DropOperation) -> NSDragOperation {
         guard tableView === folders, folderRows.indices.contains(row), let scope = folderRows[row].scope else { return [] }
-        let movingNote = info.draggingSource as? NSTableView === list
+        let movingNote = info.draggingSource as? NSTableView === list || info.draggingSource as? NSCollectionView === grid
         let movingFolder = info.draggingSource as? NSTableView === folders
         guard movingNote || movingFolder else { return [] }
         switch scope {
         case .all where movingFolder, .trash where movingNote: break
         case .folder(let id):
             guard let folder = library.folders.first(where: { $0.id == id }), !folder.isSmart else { return [] }
+            if movingFolder && folder.isQuick { return [] }
             if movingFolder, info.draggingPasteboard.string(forType: .folderID) == id.uuidString { return [] }
         default: return []
         }

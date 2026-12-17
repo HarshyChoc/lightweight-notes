@@ -106,14 +106,14 @@ extension NotesViewController {
     }
 
     @objc func renameFolder(_ sender: Any?) {
-        guard let folder = selectedFolder, !folder.isDefault else { return }
+        guard let folder = selectedFolder, !folder.isBuiltIn else { return }
         ask("Rename Folder", fields: ["Folder Name"], initial: folder.name, button: "OK") { [weak self] fields in
             self?.library.renameFolder(folder.id, to: fields[0])
         }
     }
 
     @objc func deleteFolder(_ sender: Any?) {
-        guard let folder = selectedFolder, !folder.isDefault else { return }
+        guard let folder = selectedFolder, !folder.isBuiltIn else { return }
         let detail = folder.isSmart ? "The notes will remain in their original folders." :
             "Notes in this folder and its subfolders will be moved to Recently Deleted for 30 days."
         confirm("Delete “\(folder.name)”?", detail: detail) { [weak self] in self?.library.deleteFolder(folder.id) }
@@ -130,7 +130,7 @@ extension NotesViewController {
 
     @objc func focusList(_ sender: Any?) {
         if splitViewItems[1].isCollapsed { toggleNoteList(nil) }
-        view.window?.makeFirstResponder(list)
+        view.window?.makeFirstResponder(gallery ? grid : list)
     }
 
     @objc func toggleNoteList(_ sender: Any?) {
@@ -146,9 +146,16 @@ extension NotesViewController {
     @objc func showList(_ sender: Any?) {
         if gallery {
             gallery = false
+            grid.enclosingScrollView?.isHidden = true
+            grid.display([], selected: nil, folders: [])
+            list.enclosingScrollView?.isHidden = false
             splitViewItems[2].isCollapsed = false
             splitViewItems[1].maximumThickness = 510
+            view.layoutSubtreeIfNeeded()
+            let listStart = listPane.view.convert(listPane.view.bounds, to: splitView).minX
+            splitView.setPosition(listStart + listWidth, ofDividerAt: 1)
             refresh()
+            focusList(nil)
         }
         if splitViewItems[1].isCollapsed { toggleNoteList(nil) }
     }
@@ -156,9 +163,13 @@ extension NotesViewController {
     @objc func showGallery(_ sender: Any?) {
         if gallery { return }
         if splitViewItems[1].isCollapsed { toggleNoteList(nil) }
+        listWidth = listPane.view.bounds.width
         gallery = true
+        list.enclosingScrollView?.isHidden = true
+        grid.enclosingScrollView?.isHidden = false
         splitViewItems[1].maximumThickness = NSSplitViewItem.unspecifiedDimension
         splitViewItems[2].isCollapsed = true
+        view.layoutSubtreeIfNeeded()
         refresh()
         focusList(nil)
     }

@@ -71,7 +71,7 @@ extension NotesViewController {
                 else if font.pointSize >= 16 { text = "## " + text }
                 else if font.pointSize >= 14 { text = "### " + text }
             }
-            for (prefix, replacement) in [("• ", "- "), ("☑ ", "- [x] "), ("☐ ", "- [ ] "), ("◯ ", "- [ ] ")] where text.hasPrefix(prefix) {
+            for (prefix, replacement) in [("• ", "- "), ("✓ ", "- [x] "), ("– ", "- "), ("│  ", "> "), ("☑ ", "- [x] "), ("☐ ", "- [ ] "), ("◯ ", "- [ ] ")] where text.hasPrefix(prefix) {
                 text = replacement + text.dropFirst(prefix.count)
             }
             result += text.replacingOccurrences(of: "\u{fffc}", with: "[Attachment]")

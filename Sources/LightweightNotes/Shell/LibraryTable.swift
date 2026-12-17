@@ -88,19 +88,36 @@ final class LibraryTable: NSTableView {
 final class LibraryRowView: NSTableRowView {
     var isSidebar = false
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+    override var isSelected: Bool {
+        didSet { updateColors() }
+    }
+    override var isEmphasized: Bool {
+        didSet { updateColors() }
+    }
+
+    override func layout() {
+        super.layout()
+        updateColors()
+    }
+
+    private func updateColors() {
+        guard isSidebar, numberOfColumns > 0, let cell = view(atColumn: 0) as? LibraryCell, cell.icon.image != nil else { return }
+        let color: NSColor = isSelected ? .systemYellow : .labelColor
+        if cell.title.textColor != color { cell.title.textColor = color }
+        cell.icon.contentTintColor = isSelected ? .systemYellow : .secondaryLabelColor
+    }
 
     override func drawSelection(in dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        if isEmphasized && window?.isKeyWindow == true {
-            let color = dark ? NSColor(red: 0.53, green: 0.4, blue: 0.11, alpha: 1) :
+        if !isSidebar && isEmphasized && window?.isKeyWindow == true {
+            let color = dark ? NSColor(red: 0.667, green: 0.537, blue: 0.141, alpha: 1) :
                                NSColor(red: 1, green: 0.87, blue: 0.43, alpha: 1)
             color.setFill()
         } else {
-            NSColor.labelColor.withAlphaComponent(0.12).setFill()
+            NSColor.labelColor.withAlphaComponent(isSidebar ? 0.08 : 0.13).setFill()
         }
-        let box = bounds.insetBy(dx: isSidebar ? 7 : 10, dy: isSidebar ? 1 : 0)
-        let radius: CGFloat = isSidebar ? 12 : 8
-        NSBezierPath(roundedRect: box, xRadius: radius, yRadius: radius).fill()
+        let box = bounds.insetBy(dx: 10, dy: isSidebar ? 1 : 0)
+        NSBezierPath(roundedRect: box, xRadius: 8, yRadius: 8).fill()
     }
 }
 
@@ -192,18 +209,18 @@ final class LibraryCell: NSTableCellView {
         case let .folder(_, name, symbol, count, depth, children, collapsed):
             title.stringValue = name
             title.textColor = .labelColor
-            title.font = .systemFont(ofSize: 13)
+            title.font = .systemFont(ofSize: 13, weight: .medium)
             icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             icon.contentTintColor = .systemYellow
             caption.stringValue = "\(count)"
             caption.alignment = .right
             if children { showDisclosure(collapsed, label: name) }
             arrange = { cell, width, _ in
-                let x = 21 + CGFloat(depth) * 15
+                let x = min(25 + CGFloat(depth) * 15, width - 110)
                 let countWidth = cell.caption.intrinsicContentSize.width + 2
                 cell.disclosure.frame = NSRect(x: x - 14, y: 7, width: 14, height: 18)
                 cell.icon.frame = NSRect(x: x, y: 7, width: 19, height: 18)
-                cell.title.frame = NSRect(x: x + 25, y: 8, width: max(0, width - x - countWidth - 49), height: 17)
+                cell.title.frame = NSRect(x: x + 23, y: 8, width: max(0, width - x - countWidth - 47), height: 17)
                 cell.caption.frame = NSRect(x: width - countWidth - 19, y: 9, width: countWidth, height: 16)
             }
         }
@@ -247,7 +264,7 @@ final class LibraryCell: NSTableCellView {
                 let top: CGFloat = gallery ? 14 : 8
                 cell.icon.frame = NSRect(x: 17, y: top + 2, width: 14, height: 14)
                 cell.title.frame = NSRect(x: start, y: top, width: width - start - 20, height: 17)
-                let dateWidth = cell.date.intrinsicContentSize.width
+                let dateWidth = max(65, ceil(cell.date.intrinsicContentSize.width) + 4)
                 cell.date.frame = NSRect(x: start, y: top + 18, width: dateWidth, height: 16)
                 let previewX = start + dateWidth + 5
                 cell.subtitle.frame = NSRect(x: previewX, y: top + 18, width: max(0, width - previewX - 20), height: 16)

@@ -18,10 +18,10 @@ extension NotesViewController: NSMenuItemValidation {
         action("New Folder…", #selector(newFolder(_:)), in: menu, symbol: "folder.badge.plus")
         action("New Smart Folder…", #selector(newSmartFolder(_:)), in: menu, symbol: "folder.badge.gearshape")
         if hasSelection, let folder = selectedFolder {
-            if !folder.isSmart {
+            if !folder.isSmart && !folder.isQuick {
                 action("New Subfolder…", #selector(newFolder(_:)), in: menu, value: folder.id)
             }
-            if !folder.isDefault {
+            if !folder.isBuiltIn {
                 menu.addItem(.separator())
                 action("Rename Folder…", #selector(renameFolder(_:)), in: menu)
                 action("Delete Folder…", #selector(deleteFolder(_:)), in: menu, symbol: "trash")
@@ -51,7 +51,7 @@ extension NotesViewController: NSMenuItemValidation {
         menu.addItem(sortItem)
         action("Group by Date", #selector(toggleGroups(_:)), in: menu, checked: showDates)
         action("Show Note Preview", #selector(togglePreviews(_:)), in: menu, checked: showPreviews)
-        if selectedFolder?.isDefault == false {
+        if selectedFolder?.isBuiltIn == false {
             menu.addItem(.separator())
             action("Rename Folder…", #selector(renameFolder(_:)), in: menu)
             action("Delete Folder…", #selector(deleteFolder(_:)), in: menu, symbol: "trash")
@@ -123,7 +123,7 @@ extension NotesViewController: NSMenuItemValidation {
         case #selector(restoreNote(_:)): return note?.isDeleted == true
         case #selector(undoDelete(_:)): return library.canUndoDelete
         case #selector(emptyTrash(_:)): return library.count(in: .trash) > 0
-        case #selector(renameFolder(_:)), #selector(deleteFolder(_:)): return selectedFolder?.isDefault == false
+        case #selector(renameFolder(_:)), #selector(deleteFolder(_:)): return selectedFolder?.isBuiltIn == false
         case #selector(shareNote(_:)), #selector(printNote(_:)), #selector(exportNote(_:)), #selector(exportPDF(_:)):
             return note?.isLocked == false
         case #selector(toggleNoteList(_:)):

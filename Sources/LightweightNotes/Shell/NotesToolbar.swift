@@ -38,8 +38,8 @@ final class FolderTitle: NSView {
     override var intrinsicContentSize: NSSize { NSSize(width: 126, height: 33) }
     override func layout() {
         super.layout()
-        title.frame = NSRect(x: 1, y: 15, width: bounds.width - 1, height: 17)
-        count.frame = NSRect(x: 1, y: 1, width: bounds.width - 1, height: 15)
+        title.frame = NSRect(x: 12, y: 15, width: bounds.width - 12, height: 17)
+        count.frame = NSRect(x: 12, y: 1, width: bounds.width - 12, height: 15)
     }
     func update(title name: String, count number: Int) {
         title.stringValue = name
@@ -67,7 +67,7 @@ extension NotesViewController: NSToolbarDelegate, NSSearchFieldDelegate, NSMenuD
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.addFolder, .toggleSidebar, .sidebarTrackingSeparator,
+        [.flexibleSpace, .addFolder, .toggleSidebar, .sidebarTrackingSeparator,
          .folderHeading, .flexibleSpace, .listOptions, .editorDivider,
          .compose, .space, .format, .checklist, .table, .attachment, .writing, .flexibleSpace,
          .shareNote, .moreNote, .space, .notesSearch]

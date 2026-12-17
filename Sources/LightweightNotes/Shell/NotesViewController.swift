@@ -8,12 +8,13 @@ final class NotesViewController: NSSplitViewController {
     let editor = NoteEditorController()
     let folders = LibraryTable(isSidebar: true)
     let list = LibraryTable(isSidebar: false)
+    let grid = NotesGallery()
     let detail = NSViewController()
     let listPane = NSViewController()
     let sidebar = NSViewController()
     let search = NSSearchToolbarItem(itemIdentifier: .notesSearch)
     let folderTitle = FolderTitle()
-    let toolbar = NSToolbar(identifier: "NotesToolbar")
+    let toolbar = NSToolbar(identifier: "NotesToolbar2")
     let listMessage = NSTextField(labelWithString: "")
     private let message = NSTextField(labelWithString: "")
     private let messageAction = NSButton(title: "", target: nil, action: nil)
@@ -25,7 +26,9 @@ final class NotesViewController: NSSplitViewController {
     var showDates = true
     var showPreviews = true
     var gallery = false
+    var listWidth: CGFloat = 279
     var updating = false
+    private var initialWidths: [NSLayoutConstraint] = []
     private var renderedID: UUID?
     private var renderedEditable = false
     private var renderedSearch = ""
@@ -56,6 +59,7 @@ final class NotesViewController: NSSplitViewController {
         background.blendingMode = .behindWindow
         listPane.view = background
         background.fill(with: list.scroller())
+        background.fill(with: grid.scroller(owner: self))
         listMessage.textColor = .secondaryLabelColor
         listMessage.font = .systemFont(ofSize: 15, weight: .semibold)
         background.centerSubview(listMessage)
@@ -89,7 +93,16 @@ final class NotesViewController: NSSplitViewController {
             $0.titlebarSeparatorStyle = .none
             addSplitViewItem($0)
         }
-        splitView.autosaveName = "NotesPanes"
+        // AppKit starts panes at their minimum thickness when the panel gets
+        // sized after its content view is installed. Set the initial widths
+        // just above each pane's holding priority and release them on show.
+        let prefs = UserDefaults.standard
+        let sidebarWidth = prefs.object(forKey: "NotesSidebarWidth") as? CGFloat ?? 220
+        listWidth = prefs.object(forKey: "NotesListWidth") as? CGFloat ?? 279
+        initialWidths = [sidebar.view.widthAnchor.constraint(equalToConstant: sidebarWidth),
+                         listPane.view.widthAnchor.constraint(equalToConstant: listWidth)]
+        initialWidths.forEach { $0.priority = .init(256) }
+        NSLayoutConstraint.activate(initialWidths)
         [folders, list].forEach {
             $0.delegate = self
             $0.dataSource = self
@@ -112,6 +125,15 @@ final class NotesViewController: NSSplitViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        if !initialWidths.isEmpty {
+            view.layoutSubtreeIfNeeded()
+            let positions = splitView.arrangedSubviews.prefix(2).map { $0.frame.maxX }
+            NSLayoutConstraint.deactivate(initialWidths)
+            initialWidths.removeAll()
+            for (divider, position) in positions.enumerated() {
+                splitView.setPosition(position, ofDividerAt: divider)
+            }
+        }
         if let error = pendingError { presentProblem(error) }
     }
 
@@ -119,7 +141,7 @@ final class NotesViewController: NSSplitViewController {
         if let error = pendingError { presentProblem(error) }
         guard view.window?.attachedSheet == nil else { return }
         if gallery {
-            view.window?.makeFirstResponder(list)
+            view.window?.makeFirstResponder(grid)
         } else if renderedID != nil {
             editor.focus()
         } else if library.selectedNote?.isLocked == true {
@@ -132,6 +154,11 @@ final class NotesViewController: NSSplitViewController {
     func invalidateRenderedNote() { renderedID = nil }
 
     func prepareToHide() {
+        let prefs = UserDefaults.standard
+        if !splitViewItems[0].isCollapsed { prefs.set(sidebar.view.bounds.width, forKey: "NotesSidebarWidth") }
+        if !gallery && !splitViewItems[1].isCollapsed {
+            prefs.set(listPane.view.bounds.width, forKey: "NotesListWidth")
+        }
         library.lockAll()
         library.flush()
     }
@@ -165,6 +192,7 @@ final class NotesViewController: NSSplitViewController {
             search.searchField.stringValue = library.searchText
         }
         updateTables(notes)
+        if gallery { grid.display(notes, selected: library.selectedNoteID, folders: library.folders) }
         listMessage.stringValue = searching ? "No Results" : "No Notes"
         listMessage.isHidden = !notes.isEmpty
         let selected = library.selectedNote
