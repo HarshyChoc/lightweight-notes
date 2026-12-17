@@ -5,11 +5,15 @@ import AppKit
 @MainActor
 final class NoteEditorController: NSViewController, NSTextViewDelegate {
     var onChange: ((NSAttributedString) -> Void)?
+    var linkableNotes: (() -> [Note])?
+    var openLinkedNote: ((UUID) -> Void)?
     // TextKit 1 lays out native NSTextTable cells, including empty ones.
     let editor = NoteTextView(usingTextLayoutManager: false)
     var textView: NSTextView { editor }
     let scrollView = NSScrollView()
     let history = UndoManager()
+    let formattingPopover = NSPopover()
+    var highlightColor: NSColor = .systemPurple
     var generation = UUID()
     private let timestamp = NSButton()
     private var createdAt: Date?
@@ -88,6 +92,7 @@ final class NoteEditorController: NSViewController, NSTextViewDelegate {
         _ = view
         loading = true
         defer { loading = false }
+        formattingPopover.close()
         generation = UUID()
         editor.breakUndoCoalescing()
         editor.unmarkText()
@@ -191,7 +196,22 @@ final class NoteTextView: NSTextView {
     weak var owner: NoteEditorController?
 
     override func insertNewline(_ sender: Any?) {
+        if NSApp.currentEvent?.type == .keyDown, NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+            insertLineBreak(sender)
+            return
+        }
         if owner?.handleReturn() != true { super.insertNewline(sender) }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        if owner?.removeListPrefix() != true { super.deleteBackward(sender) }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if string as? String == " ", !hasMarkedText(),
+           (replacementRange.location == NSNotFound || replacementRange == selectedRange()),
+           owner?.typeListPrefix() == true { return }
+        super.insertText(string, replacementRange: replacementRange)
     }
 
     override func insertTab(_ sender: Any?) {
@@ -200,6 +220,16 @@ final class NoteTextView: NSTextView {
 
     override func insertBacktab(_ sender: Any?) {
         if owner?.handleTab(backwards: true) != true { super.insertBacktab(sender) }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        if isEditable, let owner {
+            menu.addItem(.separator())
+            owner.option("Add Link…", #selector(owner.addLink(_:)), "link", in: menu)
+            owner.option("Link to Note…", #selector(owner.linkToNote(_:)), "note.text", in: menu)
+        }
+        return menu
     }
 
     override func mouseDown(with event: NSEvent) {

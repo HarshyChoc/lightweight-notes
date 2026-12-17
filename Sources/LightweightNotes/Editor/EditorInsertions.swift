@@ -5,15 +5,7 @@ extension NoteEditorController {
     @objc func addLink(_ sender: Any? = nil) {
         guard editor.isEditable, let window = editor.window, let storage = editor.textStorage else { return }
         let token = generation
-        var target = editor.selectedRange()
-        var currentAddress = ""
-        if target.location < storage.length {
-            var effective = NSRange()
-            if let value = storage.attribute(.link, at: target.location, effectiveRange: &effective) {
-                if target.length == 0 { target = effective }
-                currentAddress = (value as? URL)?.absoluteString ?? value as? String ?? ""
-            }
-        }
+        let (target, currentAddress) = linkTarget()
         let original = (storage.string as NSString).substring(with: target)
         let alert = NSAlert()
         alert.messageText = currentAddress.isEmpty ? "Add Link" : "Edit Link"

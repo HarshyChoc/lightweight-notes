@@ -62,7 +62,13 @@ enum ListMarker: Equatable {
             attributes[.foregroundColor] = self == .checklist(true) ? NSColor.systemYellow : NSColor.secondaryLabelColor
             attributes[.font] = NSFont.systemFont(ofSize: 15, weight: .medium)
         }
-        return NSAttributedString(string: prefix, attributes: attributes)
+        let result = NSMutableAttributedString(string: prefix, attributes: attributes)
+        if isChecklist {
+            // Keep labels in the same column when the thinner tick replaces a circle.
+            let padding = max(0, width - (prefix as NSString).size(withAttributes: attributes).width)
+            result.addAttribute(.kern, value: padding, range: NSRange(location: 0, length: 1))
+        }
+        return result
     }
 }
 
@@ -128,7 +134,7 @@ extension NoteEditorController {
             let old = ListMarker.parse(source.string)
             if let old { source.deleteCharacters(in: NSRange(location: 0, length: old.length)) }
             let style = paragraph(at: current)
-            if old != nil, !old!.kind.isChecklist { style.firstLineHeadIndent = max(0, style.firstLineHeadIndent - 10) }
+            if let old, !old.kind.isChecklist { style.firstLineHeadIndent = max(0, style.firstLineHeadIndent - 10) }
             let indent = style.firstLineHeadIndent
             style.firstLineHeadIndent = indent + (!remove && !next.isChecklist ? 10 : 0)
             style.headIndent = indent + (remove ? 0 : next.width)
@@ -163,6 +169,44 @@ extension NoteEditorController {
 
     @objc func toggleChecked(_ sender: Any? = nil) {
         flipCheckmark(at: paragraphRange.location)
+    }
+
+    func removeListPrefix() -> Bool {
+        guard editor.isEditable, !editor.hasMarkedText(), editor.selectedRange().length == 0 else { return false }
+        let line = paragraphRange
+        guard let marker = ListMarker.parse((editor.string as NSString).substring(with: line)),
+              editor.selectedRange().location == line.location + marker.length else { return false }
+        let indent = paragraph(at: line.location).firstLineHeadIndent
+        if indent > (marker.kind.isChecklist ? 0 : 10) { shiftIndent(by: -22) }
+        else { toggleList(marker.kind) }
+        return true
+    }
+
+    func typeListPrefix() -> Bool {
+        guard editor.isEditable, editor.selectedRange().length == 0 else { return false }
+        let line = paragraphRange
+        let count = editor.selectedRange().location - line.location
+        guard (1...3).contains(count) else { return false }
+        let typed = NSRange(location: line.location, length: count)
+        let kind: ListMarker
+        switch (editor.string as NSString).substring(with: typed) {
+        case "*": kind = .bullet
+        case "-": kind = .dash
+        case "1.": kind = .numbered(1)
+        case "[]", "[ ]": kind = .checklist(false)
+        default: return false
+        }
+        let style = paragraph(at: line.location)
+        guard style.textBlocks.isEmpty else { return false }
+        style.headIndent = style.firstLineHeadIndent + kind.width
+        if !kind.isChecklist { style.firstLineHeadIndent += 10 }
+        style.paragraphSpacing = 0
+        style.minimumLineHeight = kind.isChecklist ? 21 : 17
+        replace(typed, with: kind.formattedPrefix(paragraph: style), name: "Format List")
+        var attributes = EditorStyle.body.attributes
+        attributes[.paragraphStyle] = style
+        editor.typingAttributes = attributes
+        return true
     }
 
     func flipCheckmark(at location: Int) {

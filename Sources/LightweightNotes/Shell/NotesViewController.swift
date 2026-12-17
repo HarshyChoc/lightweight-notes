@@ -28,6 +28,8 @@ final class NotesViewController: NSSplitViewController {
     var gallery = false
     var listWidth: CGFloat = 279
     var updating = false
+    var onSelectionChanged: ((UUID?) -> Void)?
+    private var previousSelectionID: UUID?
     private var initialWidths: [NSLayoutConstraint] = []
     private var renderedID: UUID?
     private var renderedEditable = false
@@ -228,6 +230,10 @@ final class NotesViewController: NSSplitViewController {
             }
         }
         updateToolbar()
+        if previousSelectionID != library.selectedNoteID {
+            previousSelectionID = library.selectedNoteID
+            onSelectionChanged?(previousSelectionID)
+        }
     }
 
     func select(_ scope: NoteScope) {

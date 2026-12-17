@@ -99,7 +99,7 @@ extension NoteEditorController {
 
     @objc func toggleHighlight(_ sender: Any? = nil) {
         let adding = attributesAtSelection[.backgroundColor] == nil
-        changeInline(.backgroundColor) { _ in adding ? NSColor.systemYellow.withAlphaComponent(0.42) : nil }
+        changeInline(.backgroundColor) { _ in adding ? self.highlightColor.withAlphaComponent(0.42) : nil }
     }
 
     @objc func blockQuote(_ sender: Any? = nil) {
@@ -154,40 +154,20 @@ extension NoteEditorController {
     }
 
     @objc func showFormatting(_ sender: Any? = nil) {
-        guard editor.isEditable else { return }
-        let menu = NSMenu(title: "Format")
-        for (title, style, action) in [
-            ("Title", EditorStyle.title, #selector(titleStyle(_:))),
-            ("Heading", .heading, #selector(headingStyle(_:))),
-            ("Subheading", .subheading, #selector(subheadingStyle(_:))),
-            ("Body", .body, #selector(bodyStyle(_:))),
-            ("Monostyled", .mono, #selector(monospacedStyle(_:)))
-        ] {
-            let item = option(title, action, nil, in: menu)
-            item.attributedTitle = NSAttributedString(string: title, attributes: [.font: style.font])
+        guard editor.isEditable, editor.window != nil else { return }
+        if formattingPopover.isShown {
+            formattingPopover.close()
+            return
         }
-        menu.addItem(.separator())
-        option("Bulleted List", #selector(bulletList(_:)), "list.bullet", in: menu)
-        option("Dashed List", #selector(dashList(_:)), "list.dash", in: menu)
-        option("Numbered List", #selector(numberedList(_:)), "list.number", in: menu)
-        option("Block Quote", #selector(blockQuote(_:)), "text.quote", in: menu)
-        option("Checklist", #selector(toggleChecklist(_:)), "checklist", in: menu)
-        let checklist = NSMenu()
-        option("Mark as Checked or Unchecked", #selector(toggleChecked(_:)), "checkmark.circle", in: checklist)
-        option("Check All", #selector(checkAll(_:)), nil, in: checklist)
-        option("Uncheck All", #selector(uncheckAll(_:)), nil, in: checklist)
-        option("Move Checked to Bottom", #selector(moveCheckedToBottom(_:)), nil, in: checklist)
-        option("Delete Checked", #selector(deleteChecked(_:)), nil, in: checklist)
-        menu.addItem(withTitle: "More", action: nil, keyEquivalent: "").submenu = checklist
-        menu.addItem(.separator())
-        option("Bold", #selector(toggleBold(_:)), "bold", in: menu)
-        option("Italic", #selector(toggleItalic(_:)), "italic", in: menu)
-        option("Underline", #selector(toggleUnderline(_:)), "underline", in: menu)
-        option("Strikethrough", #selector(toggleStrikethrough(_:)), "strikethrough", in: menu)
-        option("Highlight", #selector(toggleHighlight(_:)), "highlighter", in: menu)
-        menu.addItem(.separator())
-        option("Increase Indent", #selector(indent(_:)), "increase.indent", in: menu)
-        option("Decrease Indent", #selector(outdent(_:)), "decrease.indent", in: menu)
-        popup(menu, sender: sender)
+        formattingPopover.behavior = .transient
+        formattingPopover.contentViewController = FormattingPopover(editor: self)
+        if let item = sender as? NSToolbarItem, item.toolbar != nil {
+            formattingPopover.show(relativeTo: item)
+        } else if let button = sender as? NSView, button.window != nil {
+            formattingPopover.show(relativeTo: button.bounds, of: button, preferredEdge: button.isFlipped ? .maxY : .minY)
+        } else {
+            let anchor = NSRect(x: 90, y: editor.visibleRect.minY, width: 1, height: 1)
+            formattingPopover.show(relativeTo: anchor, of: editor, preferredEdge: .maxY)
+        }
     }
 }

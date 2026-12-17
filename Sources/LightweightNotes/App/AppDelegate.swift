@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var ready = false
     private var lastApplication: NSRunningApplication?
     private var launchURL: URL?
+    var history = NoteHistory()
+    var navigating = false
+    weak var recentMenu: NSMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let args = ProcessInfo.processInfo.arguments
@@ -23,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             library.createNote()
         }
         notes = NotesViewController(library: library)
+        connectNavigation()
         panel.delegate = self
         panel.contentViewController = notes
         notes.installToolbar(on: panel)
@@ -58,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func handle(_ url: URL) {
+        if let id = NoteEditorController.linkedID(in: url) {
+            openNote(id)
+            return
+        }
         switch url.host {
         case "toggle": togglePanel(nil)
         case "show": showPanel(nil)
@@ -178,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === recentMenu {
+            populateRecent(menu)
+            return
+        }
         menu.removeAllItems()
         let title = isShowing ? "Hide Notes" : "Show Notes"
         menu.command(title + "     ⌥⌘", #selector(togglePanel(_:)), self)
