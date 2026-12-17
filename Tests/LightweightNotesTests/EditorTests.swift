@@ -229,6 +229,45 @@ extension EditorTests {
     }
 
     @MainActor
+    func testRepeatedRelaunchAfterBoldEmojiAndImmediateLastEdit() async throws {
+        _ = NSApplication.shared
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let expected = "Sunday route\nCross at the café near 5th and Main. 🌷\nFull screen entry 7pm"
+        var id: UUID?
+        var edited: Date?
+        for launch in 0..<10 {
+            let library = NotesLibrary(directory: directory)
+            if launch == 0 { id = library.createNote().id }
+            let shell = NotesViewController(library: library)
+            let panel = NotesPanel()
+            panel.contentViewController = shell
+            shell.installToolbar(on: panel)
+            shell.focusEditor()
+            let text = shell.editor.textView
+            if launch == 0 {
+                type("Sunday route", into: shell.editor)
+                text.insertNewline(nil)
+                shell.editor.toggleBold()
+                type("Cross at the café near 5th and Main. 🌷", into: shell.editor)
+                text.insertNewline(nil)
+                type("Full screen entry 7", into: shell.editor)
+                library.flush()
+                type("p", into: shell.editor)
+                type("m", into: shell.editor)
+                edited = library.selectedNote?.modifiedAt
+            }
+            XCTAssertEqual(library.selectedNoteID, id)
+            XCTAssertEqual(text.string, expected, "Launch \(launch)")
+            XCTAssertEqual(library.selectedNote?.plainText, expected)
+            XCTAssertEqual(library.selectedNote?.modifiedAt, edited)
+            shell.prepareToHide()
+            XCTAssertFalse(library.hasUnsavedChanges)
+            XCTAssertNil(library.lastError)
+        }
+    }
+
+    @MainActor
     func testBodyAfterEmojiUsesNormalBodyFontAndSpacing() async throws {
         let editor = makeEditor()
         let text = editor.textView
