@@ -12,6 +12,8 @@ final class NoteEditorController: NSViewController, NSTextViewDelegate {
     var textView: NSTextView { editor }
     let scrollView = NSScrollView()
     let history = UndoManager()
+    let mathHint = NSButton()
+    var mathPosition: Int?
     let formattingPopover = NSPopover()
     var highlightColor: NSColor = .systemPurple
     var generation = UUID()
@@ -71,6 +73,7 @@ final class NoteEditorController: NSViewController, NSTextViewDelegate {
         editor.linkTextAttributes = [.foregroundColor: NSColor.systemYellow, .underlineStyle: NSUnderlineStyle.single.rawValue]
         editor.selectedTextAttributes = [.backgroundColor: NSColor.systemYellow.withAlphaComponent(0.32)]
         editor.delegate = self
+        editor.textStorage?.delegate = self
         editor.owner = self
         editor.setAccessibilityLabel("Note")
         scrollView.documentView = editor
@@ -93,6 +96,7 @@ final class NoteEditorController: NSViewController, NSTextViewDelegate {
         loading = true
         defer { loading = false }
         formattingPopover.close()
+        dismissMathHint()
         generation = UUID()
         editor.breakUndoCoalescing()
         editor.unmarkText()
@@ -160,6 +164,7 @@ final class NoteEditorController: NSViewController, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard !loading, let storage = editor.textStorage else { return }
+        if mathPosition != nil { dismissMathHint() }
         if storage.length == 0, !editor.hasMarkedText() {
             editor.typingAttributes = EditorStyle.title.attributes
         }
@@ -211,10 +216,30 @@ final class NoteTextView: NSTextView {
         if string as? String == " ", !hasMarkedText(),
            (replacementRange.location == NSNotFound || replacementRange == selectedRange()),
            owner?.typeListPrefix() == true { return }
+        if string as? String == "=", !hasMarkedText(), selectedRange().length == 0,
+           replacementRange.location == NSNotFound || replacementRange == selectedRange(),
+           let owner, owner.mathMode != .off, let result = owner.calculation(), !result.equals {
+            if owner.mathMode == .insert {
+                super.insertText("= " + result.answer, replacementRange: replacementRange)
+            } else {
+                super.insertText(string, replacementRange: replacementRange)
+                if selectedRange().location == result.end + 1 { owner.showMathHint(result.answer) }
+            }
+            return
+        }
         super.insertText(string, replacementRange: replacementRange)
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        if let owner, owner.mathPosition != nil { owner.dismissMathHint() }
+        else { super.cancelOperation(sender) }
+    }
+
     override func insertTab(_ sender: Any?) {
+        if let owner, owner.mathPosition != nil {
+            owner.acceptMathHint()
+            return
+        }
         if owner?.handleTab(backwards: false) != true { super.insertTab(sender) }
     }
 

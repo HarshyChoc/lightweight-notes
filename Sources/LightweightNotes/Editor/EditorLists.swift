@@ -245,7 +245,13 @@ extension NoteEditorController {
         let font = editor.typingAttributes[.font] as? NSFont ?? EditorStyle.body.font
         // Normal Return in body copy uses the native command, preserving inline
         // styles, Input Method Editor composition and automatic replacements.
-        guard font.pointSize >= 16 || NSFontManager.shared.traits(of: font).contains(.boldFontMask) else { return false }
+        // AppKit can leave an emoji fallback font in typingAttributes when the
+        // previous line ends with an emoji. Its digits and spaces are full width.
+        let fallback = font.fontName.localizedCaseInsensitiveContains("emoji") ||
+            font.fontName.localizedCaseInsensitiveContains("fallback")
+        guard fallback || font.pointSize >= 16 || NSFontManager.shared.traits(of: font).contains(.boldFontMask) else {
+            return false
+        }
         let attributes = editor.typingAttributes
         let newline = NSAttributedString(string: "\n", attributes: attributes)
         replace(selection, with: newline, name: "New Paragraph")

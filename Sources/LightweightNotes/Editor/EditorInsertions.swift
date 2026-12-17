@@ -1,5 +1,5 @@
 import AppKit
-import UniformTypeIdentifiers
+import ImageIO
 
 extension NoteEditorController {
     @objc func addLink(_ sender: Any? = nil) {
@@ -102,26 +102,11 @@ extension NoteEditorController {
             let wrapper = FileWrapper(regularFileWithContents: try Data(contentsOf: url))
             wrapper.preferredFilename = url.lastPathComponent
             let attachment = NSTextAttachment(fileWrapper: wrapper)
-            fitImage(attachment)
             if text.length > 0 { text.append(NSAttributedString(string: "\n", attributes: EditorStyle.body.attributes)) }
             text.append(NSAttributedString(attachment: attachment, attributes: EditorStyle.body.attributes))
         }
         replace(insertion, with: text, name: "Attach Files")
         editor.typingAttributes = EditorStyle.body.attributes
-    }
-
-    func fitImage(_ attachment: NSTextAttachment) {
-        guard let wrapper = attachment.fileWrapper, wrapper.isRegularFile,
-              let name = wrapper.preferredFilename ?? wrapper.filename,
-              UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) == true,
-              let data = wrapper.regularFileContents, let image = NSImage(data: data),
-              image.size.width > 0, image.size.height > 0 else { return }
-        let width = max(editor.bounds.width - 2 * editor.textContainerInset.width - 4, 120)
-        let scale = min(1, width / image.size.width, 480 / image.size.height)
-        image.size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-        // Changing NSTextAttachment.image directly discards its original data.
-        // Size the display cell instead so export retains the full-resolution file.
-        attachment.attachmentCell = NSTextAttachmentCell(imageCell: image)
     }
 
     func textView(_ textView: NSTextView, doubleClickedOn cell: NSTextAttachmentCellProtocol, in cellFrame: NSRect, at charIndex: Int) {
@@ -134,5 +119,53 @@ extension NoteEditorController {
             do { try bytes.write(to: target, options: .atomic) }
             catch { NSAlert(error: error).beginSheetModal(for: window) }
         }
+    }
+}
+
+extension NoteEditorController: @MainActor NSTextStorageDelegate {
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedRange.location != NSNotFound, editedRange.length > 0,
+              NSMaxRange(editedRange) <= textStorage.length else { return }
+        textStorage.enumerateAttribute(.attachment, in: editedRange) { value, _, _ in
+            guard let attachment = value as? NSTextAttachment, !(attachment.attachmentCell is InlineImageCell),
+                  let wrapper = attachment.fileWrapper, wrapper.isRegularFile,
+                  let data = wrapper.regularFileContents,
+                  CGImageSourceCreateWithData(data as CFData, nil) != nil, let image = NSImage(data: data),
+                  image.size.width > 0, image.size.height > 0 else { return }
+            // Keep full-resolution data in the file wrapper through reopen,
+            // paste and resize. Assigning attachment.image would discard it.
+            attachment.attachmentCell = InlineImageCell(inlineImage: image)
+        }
+    }
+}
+
+private final class InlineImageCell: NSTextAttachmentCell {
+    private nonisolated let original: NSSize
+
+    init(inlineImage image: NSImage) {
+        original = image.size
+        super.init(imageCell: image)
+    }
+
+    required init(coder: NSCoder) {
+        original = coder.decodeSize(forKey: "originalSize")
+        super.init(coder: coder)
+    }
+
+    override func encode(with coder: NSCoder) {
+        super.encode(with: coder)
+        coder.encode(original, forKey: "originalSize")
+    }
+
+    nonisolated override func cellFrame(for textContainer: NSTextContainer, proposedLineFragment lineFrag: NSRect,
+                                         glyphPosition position: NSPoint, characterIndex charIndex: Int) -> NSRect {
+        guard original.width > 0, original.height > 0 else { return .zero }
+        let factor = min(1, max(1, lineFrag.width - 4) / original.width, 480 / original.height)
+        return NSRect(x: 0, y: 0, width: floor(original.width * factor), height: floor(original.height * factor))
+    }
+
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
+        image?.draw(in: cellFrame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }

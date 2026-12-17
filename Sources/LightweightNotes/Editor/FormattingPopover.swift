@@ -90,8 +90,10 @@ final class FormattingPopover: NSViewController {
         for (index, row) in lists.enumerated() {
             let button = command(row.0, action: row.2)
             button.frame = NSRect(x: 8, y: 98 - index * 29, width: 206, height: 29)
-            button.image = NSImage(systemSymbolName: row.1, accessibilityDescription: nil)
-            button.imagePosition = .imageLeading
+            let symbol = NSImageView(frame: NSRect(x: 4, y: 6, width: 16, height: 16))
+            symbol.image = NSImage(systemSymbolName: row.1, accessibilityDescription: nil)
+            symbol.contentTintColor = .labelColor
+            button.addSubview(symbol)
             button.title = row.0
             button.font = .systemFont(ofSize: 13)
             button.alignment = .left
@@ -171,9 +173,6 @@ private final class FormatButton: NSButton {
         if let inset = customLabelInset, let font {
             let label = NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
             label.draw(at: NSPoint(x: inset, y: floor((bounds.height - label.size().height) / 2)))
-            if let image {
-                image.draw(in: NSRect(x: 4, y: (bounds.height - 16) / 2, width: 16, height: 16))
-            }
         } else {
             super.draw(dirtyRect)
         }

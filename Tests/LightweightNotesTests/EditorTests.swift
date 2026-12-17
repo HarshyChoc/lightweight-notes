@@ -178,3 +178,116 @@ extension EditorTests {
         XCTAssertFalse(editor.textView(text, clickedOnLink: "https://example.com", at: 5))
     }
 }
+
+extension EditorTests {
+    @MainActor
+    func testMathPrecedenceSelectionAndInvalidInput() async throws {
+        let editor = makeEditor()
+        for (source, value) in [("1 + 2 * 3", "7"), ("(1 + 2) × 3", "9"),
+                                ("-1.5 + 3", "1.5"), ("50 × 20%", "10"), ("100 + 10%", "110"),
+                                ("(100 - 5%) ÷ 2", "47.5"), ("0.1 + .2 =", "0.3")] {
+            editor.display(NSAttributedString(string: source), modified: Date())
+            XCTAssertEqual(editor.calculation()?.answer, value, source)
+        }
+        for source in ["1/0", "hello", "2+alert(1)", "2**4", "100 / (2-2)", "1+2 ==", "4.5.6*9",
+                       String(repeating: "(", count: 45) + "1+2" + String(repeating: ")", count: 45)] {
+            editor.display(NSAttributedString(string: source), modified: Date())
+            XCTAssertNil(editor.calculation(), source)
+        }
+        editor.display(NSAttributedString(string: "Price 12 * 3 today"), modified: Date())
+        editor.textView.setSelectedRange(NSRange(location: 6, length: 6))
+        editor.calculateResult()
+        XCTAssertEqual(editor.textView.string, "Price 12 * 3 = 36 today")
+    }
+
+    @MainActor
+    func testMathSuggestionAcceptDismissAndAutomaticMode() async throws {
+        let editor = makeEditor("2 + 3")
+        let prior = UserDefaults.standard.object(forKey: "MathResults")
+        defer { UserDefaults.standard.set(prior, forKey: "MathResults") }
+        editor.suggestMathResults()
+        type("=", into: editor)
+        XCTAssertEqual(editor.textView.string, "2 + 3=")
+        XCTAssertNotNil(editor.mathPosition)
+        editor.textView.insertTab(nil)
+        XCTAssertEqual(editor.textView.string, "2 + 3= 5")
+        XCTAssertNil(editor.mathPosition)
+        editor.display(NSAttributedString(string: "3 * 4"), modified: Date())
+        type("=", into: editor)
+        editor.textView.cancelOperation(nil)
+        XCTAssertNil(editor.mathPosition)
+        XCTAssertEqual(editor.textView.string, "3 * 4=")
+        editor.insertMathResults()
+        editor.display(NSAttributedString(string: "7 - 1"), modified: Date())
+        type("=", into: editor)
+        XCTAssertEqual(editor.textView.string, "7 - 1= 6")
+        editor.disableMathResults()
+        editor.display(NSAttributedString(string: "8 × 2"), modified: Date())
+        type("=", into: editor)
+        XCTAssertNil(editor.mathPosition)
+        XCTAssertEqual(editor.textView.string, "8 × 2=")
+    }
+
+    @MainActor
+    func testBodyAfterEmojiUsesNormalBodyFontAndSpacing() async throws {
+        let editor = makeEditor()
+        let text = editor.textView
+        type("Directions", into: editor)
+        text.insertNewline(nil)
+        type("Once there 🌷", into: editor)
+        let line = (text.string as NSString).range(of: "Once there 🌷")
+        text.setSelectedRange(line)
+        editor.toggleBold()
+        text.setSelectedRange(NSRange(location: NSMaxRange(line), length: 0))
+        text.typingAttributes[.font] = try XCTUnwrap(NSFont(name: "AppleColorEmoji", size: 13))
+        text.insertNewline(nil)
+        type("Entry at 7pm", into: editor)
+        let end = (text.string as NSString).range(of: "Entry at 7pm")
+        for index in end.location..<NSMaxRange(end) {
+            let font = text.attributedString().attribute(.font, at: index, effectiveRange: nil) as? NSFont
+            XCTAssertEqual(font, EditorStyle.body.font, "Offset \(index - end.location)")
+        }
+    }
+
+    @MainActor
+    func testTypedBulletsAndBackspaceRemoveTheEntireMarker() async throws {
+        let editor = makeEditor()
+        type("*", into: editor)
+        type(" ", into: editor)
+        XCTAssertEqual(editor.textView.string, "• ")
+        type("Widgets", into: editor)
+        editor.textView.insertNewline(nil)
+        XCTAssertEqual(editor.textView.string, "• Widgets\n• ")
+        editor.textView.deleteBackward(nil)
+        XCTAssertEqual(editor.textView.string, "• Widgets\n")
+    }
+}
+
+extension EditorTests {
+    @MainActor
+    func testLargeImageScalesInsideTextColumnWithoutChangingOriginalFile() async throws {
+        let image = NSImage(size: NSSize(width: 1400, height: 700), flipped: false) { frame in
+            NSColor.red.setFill()
+            frame.fill()
+            return true
+        }
+        let bytes = try XCTUnwrap(image.tiffRepresentation)
+        let wrapper = FileWrapper(regularFileWithContents: bytes)
+        wrapper.preferredFilename = "wide.tiff"
+        let file = NSTextAttachment(fileWrapper: wrapper)
+        let editor = makeEditor()
+        editor.display(NSAttributedString(attachment: file), modified: Date())
+        let storage = try XCTUnwrap(editor.textView.textStorage)
+        let attachment = try XCTUnwrap(storage.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)
+        let container = try XCTUnwrap(editor.textView.textContainer)
+        let cell = try XCTUnwrap(attachment.attachmentCell)
+        for width in [210, 360, 750] {
+            let line = NSRect(x: 0, y: 0, width: width, height: 24)
+            let bounds = cell.cellFrame(for: container, proposedLineFragment: line, glyphPosition: .zero, characterIndex: 0)
+            XCTAssertLessThanOrEqual(bounds.width, line.width)
+            XCTAssertGreaterThan(bounds.width, 120)
+            XCTAssertEqual(bounds.width, bounds.height * 2, accuracy: 2)
+        }
+        XCTAssertEqual(attachment.fileWrapper?.regularFileContents, bytes)
+    }
+}
