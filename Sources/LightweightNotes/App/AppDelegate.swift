@@ -158,6 +158,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if panel.attachedSheet == nil { notes.newNote(sender) }
     }
 
+    @objc func quickNote(_ sender: Any?) {
+        showPanel(nil)
+        guard panel.attachedSheet == nil else { return }
+        notes.showList(nil)
+        notes.search.endSearchInteraction()
+        notes.library.createQuickNote()
+        notes.focusEditor()
+    }
+
     private func installStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Lightweight Notes")
@@ -173,6 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let title = isShowing ? "Hide Notes" : "Show Notes"
         menu.command(title + "     ⌥⌘", #selector(togglePanel(_:)), self)
         menu.command("New Note", #selector(captureNote(_:)), self)
+        menu.command("New Quick Note", #selector(quickNote(_:)), self)
         menu.addItem(.separator())
         let service = SMAppService.mainApp
         let login = menu.command(service.status == .requiresApproval ? "Allow in Login Items…" : "Open at Login",

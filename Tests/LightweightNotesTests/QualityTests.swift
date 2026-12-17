@@ -67,6 +67,33 @@ final class QualityTests: XCTestCase {
     }
 
     @MainActor
+    func testRefittingAcrossDisplaysPreservesSizeAndKeepsTitlebarReachable() async {
+        let displays = [
+            NSRect(x: -1513, y: -146, width: 1513, height: 920),
+            NSRect(x: 0, y: 51, width: 1728, height: 1065)
+        ]
+        let original = NSRect(x: 240, y: 100, width: 1000, height: 661)
+        var frame = original
+        // Alternating even and odd screen widths can reveal a one-point
+        // expansion each time a centered half-point origin gets rounded.
+        for pass in 0..<20 {
+            let display = displays[pass % displays.count]
+            frame = NotesPanel.fittedFrame(frame, in: display, center: true)
+            XCTAssertEqual(frame.size, original.size)
+            XCTAssertTrue(display.contains(frame))
+            XCTAssertEqual(frame.midX, display.midX, accuracy: 0.5)
+            XCTAssertEqual(frame.midY, display.midY, accuracy: 0.5)
+        }
+        let unclamped = NSRect(x: -1024, y: 1300, width: 1000, height: 661)
+        let clamped = NotesPanel.fittedFrame(unclamped, in: displays[1], center: false)
+        XCTAssertEqual(clamped.size, original.size)
+        XCTAssertEqual(clamped.minX, displays[1].minX)
+        XCTAssertEqual(clamped.maxY, displays[1].maxY)
+        let smaller = NSRect(x: 320, y: 60, width: 840, height: 580)
+        XCTAssertEqual(NotesPanel.fittedFrame(frame, in: smaller, center: false), smaller)
+    }
+
+    @MainActor
     private func inTemporaryLibrary(_ operation: (URL) throws -> Void) throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -172,6 +199,44 @@ final class QualityTests: XCTestCase {
             let result = try XCTUnwrap(recovered.visibleNotes.first { $0.id == note.id })
             XCTAssertTrue(recovered.folders.contains { $0.id == result.folderID && !$0.isSmart })
             XCTAssertEqual(recovered.content(for: note.id).string, "Experiment\nResults")
+        }
+    }
+
+    @MainActor
+    func testHiddenLockedNoteHasNoEditorHistoryAndDisablesCopyOrExport() async throws {
+        try inTemporaryLibrary { directory in
+            let library = NotesLibrary(directory: directory)
+            let id = library.createNote().id
+            let shell = NotesViewController(library: library)
+            let panel = NotesPanel()
+            panel.contentViewController = shell
+            shell.installToolbar(on: panel)
+            let editor = shell.editor
+            editor.textView.insertText("Private draft", replacementRange: editor.textView.selectedRange())
+            try library.protectNote(id, password: "test")
+            try library.unlockNote(id, password: "test")
+            let text = editor.textView
+            text.insertText(" revised", replacementRange: text.selectedRange())
+            let copy = NSMenuItem(title: "Duplicate", action: #selector(NotesViewController.duplicateNote(_:)), keyEquivalent: "")
+            let export = NSMenuItem(title: "Export", action: #selector(NotesViewController.exportNote(_:)), keyEquivalent: "")
+            XCTAssertTrue(shell.validateMenuItem(copy))
+            XCTAssertTrue(shell.validateMenuItem(export))
+            shell.prepareToHide()
+            XCTAssertTrue(library.selectedNote?.isLocked == true)
+            XCTAssertTrue(text.string.isEmpty)
+            XCTAssertTrue(editor.view.isHidden)
+            XCTAssertFalse(text.isEditable)
+            XCTAssertFalse(editor.history.canUndo)
+            XCTAssertFalse(shell.validateMenuItem(copy))
+            XCTAssertFalse(shell.validateMenuItem(export))
+            let menu = shell.noteMenu()
+            let share = try XCTUnwrap(menu.items.first { $0.action == #selector(NotesViewController.shareNote(_:)) })
+            XCTAssertFalse(shell.validateMenuItem(share))
+            shell.duplicateNote(nil)
+            XCTAssertEqual(library.notes.count, 1)
+            XCTAssertFalse(panel.isVisible)
+            try library.unlockNote(id, password: "test")
+            XCTAssertEqual(text.string, "Private draft revised")
         }
     }
 

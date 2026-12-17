@@ -32,6 +32,7 @@ struct ToggleGesture {
 @MainActor
 final class ModifierMonitor {
     private var timer: Timer?
+    private var listening: NSObjectProtocol?
     private var gesture = ToggleGesture()
     private var tracking = false
     private var suspendedUntilRelease = true
@@ -41,6 +42,11 @@ final class ModifierMonitor {
 
     func start() {
         stop()
+        // A hidden app can enter App Nap and miss brief chords. Maintain this
+        // activity only during the active user session, and still allow sleep.
+        listening = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Respond to the Option-Command shortcut while the panel is hidden")
         suspendedUntilRelease = true
         poll()
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
@@ -54,6 +60,8 @@ final class ModifierMonitor {
     func stop() {
         timer?.invalidate()
         timer = nil
+        if let listening { ProcessInfo.processInfo.endActivity(listening) }
+        listening = nil
         gesture = ToggleGesture()
         tracking = false
     }

@@ -41,6 +41,7 @@ extension AppDelegate {
 
         let file = bar.section("File")
         file.command("New Note", #selector(captureNote(_:)), self, "n")
+        file.command("New Quick Note", #selector(quickNote(_:)), self, "n", option)
         file.command("New Folder…", #selector(Shell.newFolder(_:)), notes, "n", shifted)
         file.command("New Smart Folder…", #selector(Shell.newSmartFolder(_:)), notes)
         file.command("Duplicate Note", #selector(Shell.duplicateNote(_:)), notes, "d")
@@ -118,6 +119,8 @@ extension AppDelegate {
         alignment.command("Justify", #selector(NSTextView.alignJustified(_:)))
         format.command("Increase Indentation", #selector(Edit.indent(_:)), editor, "]")
         format.command("Decrease Indentation", #selector(Edit.outdent(_:)), editor, "[")
+        format.command("Move Item Up", #selector(Edit.moveItemUp(_:)), editor, "\u{F700}", [.command, .control])
+        format.command("Move Item Down", #selector(Edit.moveItemDown(_:)), editor, "\u{F701}", [.command, .control])
 
         let view = bar.section("View")
         view.command("As List", #selector(Shell.showList(_:)), notes, "1")

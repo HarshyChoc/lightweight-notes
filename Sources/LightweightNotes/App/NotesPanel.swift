@@ -43,9 +43,9 @@ final class NotesPanel: NSPanel {
         let height = min(original.height, bounds.height)
         let x = center ? bounds.midX - width / 2 : original.minX
         let y = center ? bounds.midY - height / 2 : original.minY
-        return NSRect(x: min(max(bounds.minX, x), bounds.maxX - width),
-                      y: min(max(bounds.minY, y), bounds.maxY - height),
-                      width: width, height: height).integral
+        return NSRect(x: min(max(bounds.minX, x.rounded()), bounds.maxX - width),
+                      y: min(max(bounds.minY, y.rounded()), bounds.maxY - height),
+                      width: width, height: height)
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
