@@ -241,6 +241,44 @@ final class QualityTests: XCTestCase {
     }
 
     @MainActor
+    func testGallerySearchAcrossFoldersAndReturnToEditor() async throws {
+        try inTemporaryLibrary { directory in
+            let library = NotesLibrary(directory: directory)
+            let first = library.createNote().id
+            library.updateContent(NSAttributedString(string: "Library\nCafé"), for: first)
+            let folder = try XCTUnwrap(library.createFolder(named: "Reading"))
+            let second = library.createNote(in: folder.id).id
+            library.updateContent(NSAttributedString(string: "Book list"), for: second)
+            let shell = NotesViewController(library: library)
+            let panel = NotesPanel()
+            panel.contentViewController = shell
+            shell.installToolbar(on: panel)
+            shell.showGallery(nil)
+            XCTAssertTrue(shell.gallery)
+            XCTAssertEqual(shell.grid.numberOfItems(inSection: 0), 1)
+            shell.search.searchField.stringValue = "cafe"
+            shell.searchFieldDidStartSearching(shell.search.searchField)
+            XCTAssertEqual(library.scope, .all)
+            XCTAssertEqual(library.selectedNoteID, first)
+            XCTAssertEqual(shell.grid.numberOfItems(inSection: 0), 1)
+            library.searchText = "no match"
+            XCTAssertFalse(shell.listMessage.isHidden)
+            XCTAssertNil(library.selectedNoteID)
+            XCTAssertEqual(shell.grid.numberOfItems(inSection: 0), 0)
+            library.searchText = ""
+            XCTAssertEqual(shell.grid.numberOfItems(inSection: 0), 2)
+            library.selectNote(second)
+            shell.openSelection(nil)
+            XCTAssertFalse(shell.gallery)
+            XCTAssertEqual(shell.editor.textView.string, "Book list")
+            XCTAssertFalse(shell.editor.view.isHidden)
+            XCTAssertFalse(panel.isVisible)
+            library.flush()
+            XCTAssertNil(library.lastError)
+        }
+    }
+
+    @MainActor
     func testStaleWriterPreservesBothCommittedAndUnsavedVersions() async throws {
         try inTemporaryLibrary { directory in
             let first = NotesLibrary(directory: directory)

@@ -73,9 +73,10 @@ final class Probe: NSObject, NSApplicationDelegate {
         }
         let fs = window.styleMask.contains(.fullScreen)
         let focused = window.isKeyWindow && window.firstResponder === input
+        let above = panel.flatMap { panel in host.map { panel < $0 } } ?? false
         let state = "fullscreen=\(fs) front=\(front) typingInProbe=\(focused) probeOnScreen=\(host != nil) "
             + "notesRunning=\(pid != nil) notesOnScreen=\(panel != nil) "
-            + "notesAboveProbe=\(panel != nil && host != nil && panel! < host!)"
+            + "notesAboveProbe=\(above)"
         guard state != previous else { return }
         previous = state
         print(String(format: "%.2f", ProcessInfo.processInfo.systemUptime), state)
