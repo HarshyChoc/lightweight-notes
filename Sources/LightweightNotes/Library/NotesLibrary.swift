@@ -94,7 +94,7 @@ final class NotesLibrary {
         cache.countLimit = 12
         do {
             let database = try LibraryStore(directory: directory ?? Self.defaultDirectory)
-            if let saved = try database.read("index") {
+            if let saved = try database.readIndex() {
                 let index = try PropertyListDecoder().decode(Index.self, from: saved)
                 let records: [Note]
                 if index.version == 1, let inline = index.notes {
@@ -116,6 +116,7 @@ final class NotesLibrary {
                 }
                 folders = index.folders
                 notes = records
+                for i in notes.indices where notes[i].isProtected { notes[i].redact() }
                 rebuildPositions()
                 sortOrder = index.sortOrder
                 ascending = index.ascending

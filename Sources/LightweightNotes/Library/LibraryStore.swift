@@ -76,6 +76,18 @@ final class LibraryStore {
         }
     }
 
+    func readIndex() throws -> Data? {
+        if let index = try read("index") { return index }
+        // A new database is empty. Never initialize over orphaned note bodies.
+        let statement = try prepare("SELECT 1 FROM documents LIMIT 1")
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_DONE: return nil
+        case SQLITE_ROW: throw LibraryError("The existing library is missing its index.")
+        default: throw failure
+        }
+    }
+
     func readSummaries() throws -> [UUID: Note] {
         let statement = try prepare("SELECT bytes FROM documents WHERE id GLOB 'summary:*'")
         defer { sqlite3_finalize(statement) }

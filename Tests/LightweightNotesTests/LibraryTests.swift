@@ -183,6 +183,75 @@ final class LibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testOlderIndexMigratesAndPurgesOnlyExpiredTrash() async throws {
+        struct OldIndex: Encodable {
+            let version = 1
+            let notes: [Note]
+            let folders = [NoteFolder(id: NoteFolder.defaultID, name: "Notes")]
+            let sortOrder = NoteSortOrder.modified
+            let ascending = false
+            let scope = NoteScope.all
+            let selectedNoteID: UUID
+        }
+        let url = try temporaryDirectory()
+        let store = try LibraryStore(directory: url)
+        let now = Date()
+        let original = NSAttributedString(string: "Older note")
+        let old = [0, 1, 31].map { days -> Note in
+            var note = Note(id: UUID(), folderID: NoteFolder.defaultID, createdAt: now, modifiedAt: now)
+            note.summarize(original)
+            if days > 0 { note.deletedAt = Calendar.current.date(byAdding: .day, value: -days, to: now) }
+            return note
+        }
+        let index = try PropertyListEncoder().encode(OldIndex(notes: old, selectedNoteID: old[0].id))
+        let data = try original.noteData()
+        try store.commit(index: index, summaries: [:],
+                         bodies: Dictionary(uniqueKeysWithValues: old.map { ($0.id, data) }), removed: [])
+        let library = NotesLibrary(directory: url)
+        XCTAssertEqual(library.notes.count, 2)
+        XCTAssertEqual(library.count(in: .trash), 1)
+        library.togglePin(old[0].id)
+        library.flush()
+        XCTAssertNil(library.lastError)
+        XCTAssertNil(try store.read(old[2].id.uuidString))
+        XCTAssertEqual(try store.readSummaries().count, 2)
+        let reopened = NotesLibrary(directory: url)
+        XCTAssertEqual(reopened.selectedNote?.isPinned, true)
+        XCTAssertEqual(reopened.content(for: old[0].id).string, original.string)
+    }
+
+    @MainActor
+    func testSortedListAndSmartCountsStayCurrentAcrossEdits() async throws {
+        let library = NotesLibrary(directory: try temporaryDirectory())
+        let smart = try XCTUnwrap(library.createFolder(named: "Reports", smartQuery: "report"))
+        let folder = NoteFolder.defaultID
+        let middle = library.createNote(in: folder).id
+        library.updateContent(NSAttributedString(string: "M"), for: middle)
+        let later = library.createNote(in: folder).id
+        library.updateContent(NSAttributedString(string: "Z"), for: later)
+        let edited = library.createNote(in: folder).id
+        library.updateContent(NSAttributedString(string: "A Report #tag"), for: edited)
+        library.sortOrder = .title
+        library.ascending = true
+        XCTAssertEqual(library.visibleNotes.map(\.id), [edited, middle, later])
+        XCTAssertEqual(library.count(in: .folder(smart.id)), 1)
+        library.updateContent(NSAttributedString(string: "Y #tag"), for: edited)
+        XCTAssertEqual(library.visibleNotes.map(\.id), [middle, edited, later])
+        XCTAssertEqual(library.count(in: .folder(smart.id)), 0)
+        library.togglePin(middle)
+        library.ascending = false
+        XCTAssertEqual(library.visibleNotes.map(\.id), [middle, later, edited])
+        library.updateContent(NSAttributedString(string: "ZZ Report #new"), for: edited)
+        XCTAssertEqual(library.visibleNotes.map(\.id), [middle, edited, later])
+        XCTAssertEqual(library.tags, ["new"])
+        XCTAssertEqual(library.count(in: .folder(smart.id)), 1)
+        library.selectScope(.all, preservingSelection: true)
+        XCTAssertEqual(library.selectedNoteID, edited)
+        library.selectScope(.folder(smart.id))
+        XCTAssertEqual(library.visibleNotes.map(\.id), [edited])
+    }
+
+    @MainActor
     func testFailedReadPreservesOriginalAndRejectsReplacement() async throws {
         let url = try temporaryDirectory()
         let path = url.appendingPathComponent("Notes.sqlite")
@@ -195,6 +264,27 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(library.hasUnsavedChanges)
         XCTAssertNotNil(library.lastError)
         XCTAssertEqual(try Data(contentsOf: path), original)
+    }
+
+    @MainActor
+    func testDamagedBodyStaysReadOnlyWhileOtherNotesCanSave() async throws {
+        let url = try temporaryDirectory()
+        let writer = NotesLibrary(directory: url)
+        let note = writer.createNote()
+        writer.flush()
+        let store = try LibraryStore(directory: url)
+        let damaged = Data("unrecognized content".utf8)
+        try store.commit(index: XCTUnwrap(store.readIndex()), summaries: [:],
+                         bodies: [note.id: damaged], removed: [])
+        let library = NotesLibrary(directory: url)
+        XCTAssertFalse(library.isReadable(note.id))
+        XCTAssertNotNil(library.lastError)
+        library.updateContent(NSAttributedString(string: "Do not overwrite"), for: note.id)
+        let other = library.createNote()
+        library.updateContent(NSAttributedString(string: "Recovered editing"), for: other.id)
+        library.flush()
+        XCTAssertEqual(try store.read(note.id.uuidString), damaged)
+        XCTAssertEqual(NotesLibrary(directory: url).content(for: other.id).string, "Recovered editing")
     }
 
     @MainActor

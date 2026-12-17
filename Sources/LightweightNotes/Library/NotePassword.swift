@@ -2,7 +2,7 @@ import CommonCrypto
 import CryptoKit
 import Foundation
 
-/// Database format 1 uses a distinct 128-bit salt per note and AES-GCM with a
+/// New note passwords use a random 128-bit salt and AES-GCM with a
 /// fresh nonce on every save. Bind the ciphertext to its note identifier.
 struct NotePassword {
     let salt: Data
